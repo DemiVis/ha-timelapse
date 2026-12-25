@@ -349,7 +349,38 @@ function armBtn(id, label, armedLabel, attrs, cls = "danger") {
 function fileBtns(kind, name) {
   const u = `api/files/${kind}/${encodeURIComponent(name)}`;
   return `<a class="btn" href="${u}" target="_blank" rel="noopener" title="Open in the browser's own player">Play</a>` +
-         `<a class="btn" href="${u}?download=1" download="${esc(name)}">Download</a>`;
+         `<a class="btn" href="${u}?download=1" download="${esc(name)}" data-dl="${esc(kind + "/" + name)}">Download</a>`;
+}
+// Downloads come from Home Assistant itself (/media/local/..., the media browser's own links), not from
+// this app's page: HA's ingress proxy drops the file size, so downloads through it can't be checked or
+// resumed, and the HA mobile app ignores them. HA signs the link for the logged-in user, for one file.
+const DL_EXPIRES_S = 24 * 3600;       // like HA's media links; long enough to resume a slow download
+async function signedMediaUrl(relPath) {
+  const top = window.parent;
+  if (top === window) return null;    // not inside Home Assistant (local test)
+  const msg = { type: "auth/sign_path", path: `/media/local/${S.media_dir}/${relPath}`, expires: DL_EXPIRES_S };
+  const ha = top.document.querySelector("home-assistant")?.hass;
+  const signed = ha?.callWS ? await ha.callWS(msg) : await (await top.hassConnection).conn.sendMessagePromise(msg);
+  const url = new URL(signed.path, top.location.origin).href;
+  const head = await fetch(url, { method: "HEAD" });       // e.g. media_dirs changed: "local" is another folder
+  if (!head.ok) throw new Error(`HTTP ${head.status}`);
+  return url;
+}
+function clickLink(doc, href, name) {
+  const a = doc.createElement("a");
+  a.href = href; a.download = name; a.target = "_blank"; a.rel = "noopener"; a.style.display = "none";
+  doc.body.appendChild(a); a.click(); a.remove();
+}
+async function download(link) {
+  if (link.dataset.busy) return;
+  link.dataset.busy = "1";
+  let url = null;
+  try { url = await signedMediaUrl(link.dataset.dl); }
+  catch (e) { console.warn("No Home Assistant media link, downloading through the app instead:", e); }
+  // In HA the link is clicked in HA's own page, outside this iframe: the mobile app only handles those.
+  if (url) { clickLink(window.parent.document, url, link.download); toast("Download started"); }
+  else clickLink(document, link.href, link.download);
+  setTimeout(() => delete link.dataset.busy, 1500);
 }
 function badge(id, n, cls = "") { $(id).innerHTML = n ? `<span class="badge ${cls}">${n}</span>` : ""; }
 
@@ -647,6 +678,8 @@ document.addEventListener("click", async ev => {
     const id = tgl.dataset.toggle; expanded.has(id) ? expanded.delete(id) : expanded.add(id);
     tgl.parentElement.classList.toggle("open"); return;
   }
+  const dl = ev.target.closest("a[data-dl]");
+  if (dl) { ev.preventDefault(); return download(dl); }
   const b = ev.target.closest("button"); if (!b) return;
   if (b.dataset.tab) return showTab(b.dataset.tab);
   if (b.hasAttribute("data-new")) return openEditor(null, "new");

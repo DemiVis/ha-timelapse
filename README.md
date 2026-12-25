@@ -1,8 +1,21 @@
-# Timelapse for Home Assistant
+<p align="center"><img src="images/icon.svg" width="128" alt="Timelapse icon: the sun moving across a dusk sky"></p>
+<h1 align="center">Timelapse for Home Assistant</h1>
+<p align="center">Scheduled timelapses from your network cameras, made and managed inside Home Assistant.</p>
+<p align="center">
+<a href="addon/CHANGELOG.md"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FDemiVis%2Fha-timelapse%2Fmain%2Faddon%2Fconfig.yaml&query=%24.version&label=version&color=41BDF5" alt="Version"></a>
+<a href="https://github.com/DemiVis/ha-timelapse/actions/workflows/test.yaml"><img src="https://github.com/DemiVis/ha-timelapse/actions/workflows/test.yaml/badge.svg" alt="Tests"></a>
+<img src="https://img.shields.io/badge/arch-aarch64%20%7C%20amd64-green.svg" alt="Architectures: aarch64, amd64">
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+</p>
+<p align="center"><a href="https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FDemiVis%2Fha-timelapse"><img src="https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg" alt="Add this repository to Home Assistant"></a></p>
 
-A Home Assistant app (formerly "add-on") that makes scheduled camera timelapses. It takes frames from
-each camera's HTTP snapshot URL and encodes them straight into a video, so no frame files pile up on
-disk unless you ask for them. You manage jobs, runs, cameras and files from a page in the sidebar.
+![Jobs in the Home Assistant sidebar](images/jobs.png)
+
+A Home Assistant app (formerly "add-on"). It takes frames from each camera's HTTP snapshot URL and
+encodes them straight into a video, so no frame files pile up on disk unless you ask for them. You
+manage jobs, runs, cameras and files from a page in the sidebar.
+
+## Features
 
 - One-time, daily and sunrise/sunset-relative jobs, on one or several cameras
 - Still-frame series (for example one frame a day for a year), turned into a video automatically
@@ -13,14 +26,18 @@ disk unless you ask for them. You manage jobs, runs, cameras and files from a pa
 Developed and tested with Amcrest IP5M-T1179EW-AI-V3 cameras. Other cameras with an HTTP snapshot URL
 and digest or basic login should work but are untested.
 
+| New job | Runs, on a phone |
+|---|---|
+| <img src="images/new-job.png" width="560" alt="The new job form"> | <img src="images/runs-phone.png" width="260" alt="The list of runs on a phone"> |
+
+(Screenshots use a drawn demo scene, not a real camera.)
+
 **Needs:** Home Assistant OS (or another install with apps) and the Mosquitto broker app with the MQTT
 integration. The app is built on your device when you install or update it, which takes a few minutes.
 
 ## Install
 
-[![Add this repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FDemiVis%2Fha-timelapse)
-
-1. Press the button above, or: Settings → Apps → **Install app** → ⋮ → **Repositories** → add
+1. Press the **Add repository** button at the top of this page, or: Settings → Apps → **Install app** → ⋮ → **Repositories** → add
    `https://github.com/DemiVis/ha-timelapse` (exactly like this, without `.git`: Home Assistant makes the
    app's id from this address).
 2. Open **Timelapse** in the store and press **Install**.
@@ -251,7 +268,8 @@ list of one-line rows; tap a row for its details and buttons:
   exact file names. A job's slug can't change after creation (it is in its file names). Deleting
   a job never deletes files it already made.
 - **Runs**: the last 50 runs (running ones on top), one row per camera. Expanded: result, frames,
-  size on disk, *Play* (browser player, new tab), *Download*, *Frames* (step through that run's
+  size on disk, *Play* (browser player, new tab), *Download* (through Home Assistant's own media
+  link, so it can be resumed), *Frames* (step through that run's
   saved frames, full size, ← → keys or swipe), *Keep* / *Remove Keep*, and *Delete files* (asks
   twice; not for protected jobs or runs marked Keep).
 - **Cameras**: status from every snapshot the jobs take (last frame, response time, latest
@@ -307,11 +325,13 @@ ha_templates/          source for ha/ (edit these, then run tools/render_ha.py)
 tools/                 rename.py, render_ha.py, fake_camera.py (simulated camera for testing)
 tests/                 unit + integration tests (run against simulated cameras)
 test.ps1               local Docker Desktop test on Windows
+images/                pictures for this page
 test_output/           created by test.ps1, not in git: logs, videos, frames, self-test report
 ```
 
 Unit tests: `python -m pytest tests/test_parse_jobs.py`. Every release needs a higher `version` in
-`addon/config.yaml` and an entry in `addon/CHANGELOG.md`; without them no update is offered.
+`addon/config.yaml` and an entry in `addon/CHANGELOG.md`; without them no update is offered. The
+GitHub release is published automatically from that entry once the tests pass.
 
 ### Local test (Docker Desktop on Windows)
 

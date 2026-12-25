@@ -1,3 +1,9 @@
+## 0.5.2
+- Download uses Home Assistant's own media link instead of going through this app's page. The browser
+  now knows the file size and can resume. This is meant to fix downloads that failed over remote access
+  or did nothing in the Home Assistant mobile app.
+- The app has its own icon and logo.
+
 ## 0.5.1
 - First release from the GitHub repository, https://github.com/DemiVis/ha-timelapse.
 - Moving from a copy in `/local_apps`: the run history can be brought along. Put the old app's

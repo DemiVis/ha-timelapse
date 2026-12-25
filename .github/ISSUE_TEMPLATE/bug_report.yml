@@ -1,0 +1,50 @@
+name: "Bug report"
+description: "Report a problem with the Timelapse app"
+labels: ["bug"]
+body:
+  - type: "markdown"
+    attributes:
+      value: |
+        Before filing a bug, please check that you're on the latest version.
+  - type: "textarea"
+    id: "description"
+    attributes:
+      label: "Describe the bug"
+      description: "What went wrong, and what did you expect instead?"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "logs"
+    attributes:
+      label: "App log"
+      description: "Settings → Apps → Timelapse → Log."
+      render: "text"
+    validations:
+      required: false
+  - type: "input"
+    id: "app-version"
+    attributes:
+      label: "Timelapse version"
+      description: "On the app's Info tab."
+    validations:
+      required: true
+  - type: "input"
+    id: "ha-version"
+    attributes:
+      label: "Home Assistant version and hardware"
+      placeholder: "2026.12.2, Raspberry Pi 5"
+    validations:
+      required: true
+  - type: "input"
+    id: "camera"
+    attributes:
+      label: "Camera model"
+    validations:
+      required: false
+  - type: "checkboxes"
+    id: "sensitive"
+    attributes:
+      label: "Confirmation"
+      options:
+        - label: "I have removed passwords, addresses and private pictures from logs and screenshots."
+          required: true
