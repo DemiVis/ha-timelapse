@@ -1,0 +1,108 @@
+# Timelapse — dashboard view.
+# GENERATED from ha_templates/dashboard_view.yaml.tmpl by tools/render_ha.py.
+# Paste into a dashboard: Edit dashboard → ⋮ → Raw configuration editor, under `views:`.
+title: Timelapse
+path: timelapse
+icon: mdi:camera-burst
+type: sections
+sections:
+  - type: grid
+    cards:
+      - type: heading
+        heading: New job
+        icon: mdi:calendar-plus
+      - type: entities
+        show_header_toggle: false
+        entities:
+          - entity: select.timelapse_form_camera
+            name: Camera
+          - entity: text.timelapse_form_start
+            name: Start
+          - entity: text.timelapse_form_duration
+            name: Duration
+          - entity: text.timelapse_form_rate
+            name: Rate
+          - entity: select.timelapse_form_repeat
+            name: Repeat
+          - entity: select.timelapse_form_output
+            name: Output
+          - entity: switch.timelapse_form_keep_frames
+            name: Keep frames
+          - entity: switch.timelapse_form_notify_finished
+            name: Notify when finished
+          - entity: switch.timelapse_form_notify_failed
+            name: Notify when it fails
+          - entity: switch.timelapse_form_protected
+            name: Protected (never delete)
+          - entity: text.timelapse_form_keep_runs
+            name: Keep newest N runs
+          - entity: text.timelapse_form_keep_days
+            name: Keep runs newer than N days
+          - entity: text.timelapse_form_keep_gb
+            name: Keep up to N GB
+          - entity: switch.timelapse_form_series_rolling_ok
+            name: I understand keep rules trim the frames video
+          - entity: text.timelapse_form_name
+            name: Name
+          - entity: text.timelapse_form_slug
+            name: Slug
+      - type: markdown
+        content: >-
+          {% set e = 'sensor.timelapse_form_estimate' %}
+          **{{ states(e) }}**
+
+          {% if state_attr(e, 'valid') %}Rate {{ state_attr(e, 'rate') }} ·
+          starts {{ state_attr(e, 'starts') }} ·
+          {{ states('sensor.timelapse_free_space') }} GB free{% endif %}
+
+          {% if state_attr(e, 'will_be_named') %}Will be saved as **{{ state_attr(e, 'will_be_named') }}**
+          (`{{ state_attr(e, 'will_use_slug') }}`){% endif %}
+
+          {{ state_attr(e, 'last_submit') or '' }}
+      - type: button
+        entity: button.timelapse_form_submit
+        name: Schedule job
+        icon: mdi:calendar-plus
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.timelapse_form_submit
+  - type: grid
+    cards:
+      - type: heading
+        heading: Status
+        icon: mdi:cctv
+      - type: markdown
+        content: >-
+          {% for s in states.sensor
+               | selectattr('entity_id', 'search', '^sensor\\.timelapse_.*_status$') %}
+          **{{ s.name }}**: {{ s.state }} · last check {{ s.attributes.check }}<br>
+          {% endfor %}
+      - type: tile
+        entity: sensor.timelapse_active_jobs
+        name: Running now
+      - type: tile
+        entity: sensor.timelapse_next_job
+        name: Next job
+      - type: tile
+        entity: sensor.timelapse_cleanup_pending
+        name: Clean-up waiting for OK
+      - type: markdown
+        content: >-
+          {% for s in states.sensor
+               | selectattr('entity_id', 'search', '^sensor\\.timelapse_job_')
+               | sort(attribute='name') %}
+          **{{ s.name }}** — {{ s.state }}
+          {%- if s.state == 'running' and s.attributes.runs %}
+          ({% for r in s.attributes.runs %}{{ r.camera }} {{ r.frames }}/{{ r.frames_planned }}{{ ', ' if not loop.last }}{% endfor %} frames)
+          {%- elif s.attributes.next_start %}
+          (next {{ as_timestamp(s.attributes.next_start) | timestamp_custom('%a %b %-d %H:%M') }})
+          {%- endif %}<br>
+          {% else %}No jobs.{% endfor %}
+      - type: button
+        name: Browse videos & frames
+        icon: mdi:folder-play
+        tap_action:
+          action: navigate
+          navigation_path: /media-browser/browser/%2Cmedia-source%3A%2F%2Fmedia_source%2Flocal%2Ftimelapse

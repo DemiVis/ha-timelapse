@@ -1,0 +1,78 @@
+# __APP_NAME__ — example automations (NOT loaded automatically).
+# GENERATED from ha_templates/automations_example.yaml.tmpl by tools/render_ha.py.
+# Copy into automations.yaml (or recreate in the UI) when you want them.
+#
+# `notify` in the event data is each job's "notify when finished / when it fails" setting; the
+# condition skips jobs you turned it off for (events from before 0.5 have no flag: they notify).
+# Change notify.mobile_app_your_phone to your phone's notify action.
+# clickAction opens the app's page: /476d776f___APP__ when installed from
+# https://github.com/DemiVis/ha-timelapse (HA 2026.12+), /local___APP__ when installed from /local_apps.
+# To check, open the page from the sidebar and look at the address bar.
+
+- id: __APP___finished_notify
+  alias: "__APP_NAME__ finished → notify phones"
+  mode: queued
+  triggers:
+    - trigger: event
+      event_type: __APP___finished
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.event.data.notify | default(true) }}"
+  actions:
+    - variables:
+        d: "{{ trigger.event.data }}"
+        msg: >-
+          {{ d.camera }} · {{ d.video_seconds | round(1) }} s video ·
+          {{ ((d.video_bytes or 0) / 1000000) | round(1) }} MB ·
+          {{ d.frames }} frames{% if d.missed_frames > 0 %} ({{ d.missed_frames }} missed){% endif %}
+    - repeat:
+        for_each:
+          - notify.mobile_app_your_phone
+        sequence:
+          - action: "{{ repeat.item }}"
+            continue_on_error: true
+            data:
+              title: "Timelapse done: {{ d.name }}"
+              message: "{{ msg }}"
+              data:
+                tag: "__APP___{{ d.slug }}"
+                image: "{{ d.poster_url }}"
+                clickAction: /476d776f___APP__
+                channel: __APP__
+                notification_icon: mdi:camera-burst
+
+- id: __APP___failed_notify
+  alias: "__APP_NAME__ failed → notify phones"
+  mode: queued
+  triggers:
+    - trigger: event
+      event_type: __APP___failed
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.event.data.notify | default(true) }}"
+  actions:
+    - variables:
+        d: "{{ trigger.event.data }}"
+        reasons:
+          auth_failed: "Camera login rejected"
+          camera_unreachable: "Camera unreachable"
+          disk_low: "Disk space low"
+          encoder_error: "Encoder error"
+        msg: >-
+          {{ reasons.get(d.reason, d.reason) }} on {{ d.camera }} after {{ d.frames }} frames.
+          {{ d.message }}{% if d.partial_video_path %} Partial video saved.{% endif %}
+    - repeat:
+        for_each:
+          - notify.mobile_app_your_phone
+        sequence:
+          - action: "{{ repeat.item }}"
+            continue_on_error: true
+            data:
+              title: "Timelapse FAILED: {{ d.name }}"
+              message: "{{ msg }}"
+              data:
+                tag: "__APP___{{ d.slug }}"
+                clickAction: /476d776f___APP__
+                channel: __APP___alerts
+                importance: high
+                notification_icon: mdi:alert-circle

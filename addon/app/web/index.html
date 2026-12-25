@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__APP_NAME__</title>
+<style>
+  /* Colours come from the Home Assistant theme when the page is opened from the HA sidebar
+     (see applyHaTheme). These fallbacks match HA's default light/dark themes. */
+  :root {
+    --bg: #fafafa; --card: #ffffff; --text: #212121; --muted: #727272; --line: #e0e0e0;
+    --accent: #03a9f4; --accent-text: #fff; --ok: #4caf50; --run: #039be5; --bad: #db4437; --warn: #ffa600;
+    --header-bg: #03a9f4; --header-text: #fff; --input-bg: rgba(0,0,0,.04);
+    --radius: 12px; --font: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111111; --card: #1c1c1c; --text: #e1e1e1; --muted: #9b9b9b; --line: #3a3a3a;
+            --header-bg: #101e24; --header-text: #e1e1e1; --input-bg: rgba(255,255,255,.06); }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font);
+               -webkit-text-size-adjust: 100%; }
+  .toolbar { height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 16px;
+             background: var(--header-bg); color: var(--header-text); }
+  .toolbar h1 { font-size: 20px; font-weight: 400; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toolbar .meta { font-size: 13px; opacity: .85; white-space: nowrap; }
+  body.in-ha-narrow .toolbar { display: none; }      /* HA already shows its own bar on phones */
+  .tabs { position: sticky; top: 0; z-index: 5; display: flex; background: var(--card); border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; background: none; min-height: 48px; color: var(--muted);
+                 border-bottom: 2px solid transparent; font-size: 14px; padding: 0 6px; }
+  .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .tabs .badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px;
+                 background: var(--run); color: #fff; margin-left: 4px; }
+  .tabs .badge.bad { background: var(--bad); } .tabs .badge.warn { background: var(--warn); color: #000; }
+  main { max-width: 1040px; margin: 0 auto; padding: 8px 16px 40px; }
+  .tabhead { display: flex; align-items: center; gap: 8px; margin: 14px 2px 10px; flex-wrap: wrap; }
+  .tabhead .line { flex: 1; }
+  /* the toolbar already has "+ New job" and the free space; the Jobs tab repeats them only when
+     HA's own bar replaces the toolbar (phones) */
+  body:not(.in-ha-narrow) #t-jobs .tabhead { display: none; }
+  h2 { font-size: 14px; font-weight: 500; color: var(--muted); margin: 22px 4px 8px; }
+  button { font: inherit; font-weight: 500; border: 1px solid var(--line); background: var(--card); color: var(--text);
+           border-radius: 18px; padding: 6px 14px; min-height: 36px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .toolbar button.primary { box-shadow: 0 0 0 1px color-mix(in srgb, var(--header-text) 55%, transparent); }
+  button.danger { color: var(--bad); }
+  button.danger.armed { background: var(--bad); color: #fff; border-color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  .list { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .row { border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .sum { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; min-height: 52px; user-select: none; }
+  .sum:hover { background: var(--input-bg); }
+  .sum .main { flex: 1; min-width: 0; }
+  .sum .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sum .s { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sum .chev { color: var(--muted); transition: transform .15s; font-size: 18px; line-height: 1; }
+  .row.open .chev { transform: rotate(90deg); }
+  .det { display: none; padding: 2px 14px 14px 34px; }
+  .row.open .det { display: block; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.run { background: var(--run); } .dot.bad { background: var(--bad); }
+  .dot.off { background: transparent; border: 2px solid var(--muted); }
+  .chip { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12px; line-height: 21px;
+          border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .chip.running { background: var(--run); border-color: var(--run); color: #fff; }
+  .chip.failed, .chip.missed { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .chip.scheduled { color: var(--accent); border-color: var(--accent); }
+  .chip.keep { color: var(--ok); border-color: var(--ok); }
+  .chip.del { color: var(--warn); border-color: var(--warn); }
+  .mono { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
+  .line { color: var(--muted); font-size: 13px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13px; margin: 4px 0 10px; }
+  .kv > :nth-child(odd) { color: var(--muted); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin: 6px 0; }
+  .bar > div { height: 100%; background: var(--run); }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btns button, .btns a.btn { min-height: 32px; padding: 3px 12px; font-size: 13px; }
+  a.btn { display: inline-flex; align-items: center; text-decoration: none; border: 1px solid var(--line);
+          border-radius: 18px; color: var(--text); background: var(--card); font-weight: 500; padding: 6px 14px; }
+  a.btn:hover { border-color: var(--accent); }
+  .banner { border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius); padding: 10px 14px;
+            margin: 12px 0; background: var(--card); }
+  .banner.info { border-color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  a { color: var(--accent); }
+  .empty { color: var(--muted); padding: 18px; text-align: center; }
+  .hidden { display: none !important; }
+  /* dialogs */
+  dialog { border: 0; border-radius: 16px; background: var(--card); color: var(--text); width: min(700px, 96vw);
+           padding: 0; max-height: 92dvh; }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  dialog form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .dlg-head { padding: 16px 20px; font-size: 20px; }
+  .dlg-body { padding: 4px 20px 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 16px; overflow-y: auto; }
+  .dlg-foot { padding: 12px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  label.full, .full { grid-column: 1 / -1; }
+  input, select { min-width: 0; width: 100%; font: inherit; font-size: 15px; color: var(--text); background: var(--input-bg); border: 0;
+                  border-bottom: 1px solid var(--muted); border-radius: 4px 4px 0 0; padding: 9px 10px; min-height: 40px; }
+  input:focus, select:focus { outline: none; border-bottom: 2px solid var(--accent); }
+  select option { background: var(--card); color: var(--text); }
+  input:disabled { opacity: .55; }
+  .hint { font-size: 11px; color: var(--muted); }
+  .quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+  .quick button { padding: 2px 10px; min-height: 28px; font-size: 12px; }
+  .checks { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; }
+  .checks label, .check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 14px; }
+  .checks input, .check input { min-height: 0; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+  .group { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 10px; display: grid;
+           grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
+  .group > .gt { grid-column: 1 / -1; font-size: 13px; font-weight: 500; color: var(--text); }
+  .est { grid-column: 1 / -1; border-radius: 10px; padding: 10px 12px; font-size: 13px;
+         background: var(--input-bg); border-left: 4px solid var(--accent); }
+  .est.err { border-left-color: var(--bad); color: var(--bad); }
+  .row-name { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: 12px 16px; }
+  .cell { display: flex; flex-direction: column; gap: 8px; }
+  .fileline { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: 12px; word-break: break-all; }
+  .viewer .dlg-body { display: block; padding-top: 0; }
+  .viewer img { width: 100%; height: auto; border-radius: 8px; background: #000; display: block; min-height: 120px; touch-action: pan-y; }
+  .viewer .nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .viewer .nav .line { flex: 1; text-align: center; min-width: 140px; }
+  .toast { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+           background: #323232; color: #fff; padding: 10px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s;
+           pointer-events: none; max-width: 92vw; z-index: 20; }
+  .toast.show { opacity: .97; }
+  @media (max-width: 640px) {
+    main { padding: 4px 8px 32px; }
+    .toolbar .meta { display: none; }
+    .det { padding-left: 14px; }
+    dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; margin: 0; }
+    .dlg-body { grid-template-columns: minmax(0, 1fr); }
+    .row-name { grid-template-columns: minmax(0, 1fr); }
+    .group { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .tabs button { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <h1>__APP_NAME__</h1>
+  <span class="meta" id="meta"></span>
+  <button class="primary" data-new>+ New job</button>
+</div>
+<nav class="tabs" id="tabs">
+  <button data-tab="jobs">Jobs<span id="b-jobs"></span></button>
+  <button data-tab="runs">Runs<span id="b-runs"></span></button>
+  <button data-tab="cameras">Cameras<span id="b-cameras"></span></button>
+  <button data-tab="files">Files<span id="b-files"></span></button>
+</nav>
+<main>
+  <div id="banners"></div>
+  <section id="t-jobs">
+    <div class="tabhead"><span class="line" id="meta2"></span><button class="primary" data-new>+ New job</button></div>
+    <div class="list" id="jobs"></div>
+  </section>
+  <section id="t-runs" class="hidden">
+    <div class="tabhead"><span class="line">Newest first. Tap a run for its video, frames, Keep and Delete.</span></div>
+    <div class="list" id="runs"></div>
+  </section>
+  <section id="t-cameras" class="hidden">
+    <div class="tabhead"><span class="line">Updated from every snapshot the jobs take.</span></div>
+    <div class="list" id="cams"></div>
+  </section>
+  <section id="t-files" class="hidden">
+    <div class="tabhead"><span class="line" id="filesMeta"></span>
+      <a class="btn" id="mediaLink" target="_top" title="Home Assistant's media browser, in this app's folder">Open in HA media browser</a></div>
+    <h2>Clean-up</h2>
+    <div class="card" id="cleanup"></div>
+    <h2>Saved frames</h2>
+    <div class="list" id="sets"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="form" autocomplete="off">
+    <div class="dlg-head" id="dlgTitle">New job</div>
+    <div class="dlg-body">
+      <div class="row-name">
+        <label>Name <input name="name" placeholder="blank = automatic"></label>
+        <label>Slug <input name="slug" id="f-slug" placeholder="from the name" autocapitalize="off">
+          <span class="hint" id="slugHint">a-z 0-9 - only; in file names</span></label>
+      </div>
+      <div class="cell">
+        <label>Cameras</label>
+        <div class="checks" id="camChecks"></div>
+        <span class="hint">Each camera records its own video or frames.</span>
+      </div>
+      <div class="cell">
+        <label>Output
+          <select name="output" id="f-output">
+            <option value="video">timelapse video</option>
+            <option value="frames">frames only (every frame saved)</option>
+          </select>
+        </label>
+        <label class="check" id="keepWrap"><input type="checkbox" name="keep_frames"> Also keep every frame</label>
+      </div>
+      <label class="full">Start <input name="start" placeholder="now, 16:00, 2026-12-05 16:00, 00:00Z, sunset-45m" autocapitalize="off">
+        <span class="hint">Local time unless it ends in Z (UTC). Once: a date and time, or now / sunset-45m (the next one).
+          Daily: a time or sunrise/sunset ± offset.</span>
+        <span class="quick" id="quick"></span></label>
+      <label class="full">Rate <input name="rate" placeholder="x300, 10s, 2m" autocapitalize="off">
+        <span class="hint">Speed-up at playback (x300 = 1 frame every 10 s at 30 fps) or a capture interval (10s, 2m, 24h).
+          These cameras manage one snapshot per second at most, so use 2 s (x60) or slower.</span>
+        <span class="quick" id="rateQuick"></span></label>
+      <div class="cell">
+        <label>Repeat
+          <select name="repeat" id="f-repeat"><option value="none">once</option><option value="daily">daily</option></select>
+        </label>
+        <div id="daysWrap"><span class="hint">Days (none ticked = every day)</span><div class="checks" id="days"></div></div>
+      </div>
+      <label>Duration <input name="duration" placeholder="hh:mm:ss, 0 = one frame" inputmode="numeric"></label>
+      <label class="full" id="renderWrap">Make a video from the saved frames
+        <select name="render">
+          <option value="auto">automatic (weekly for frames-only jobs)</option>
+          <option value="weekly">weekly (Mondays 03:00)</option>
+          <option value="monthly">monthly (1st, 03:00)</option>
+          <option value="off">only when I ask</option>
+        </select>
+      </label>
+      <div class="group">
+        <div class="gt">Notifications <span class="hint">(sets <code>notify</code> in the event your automation reads)</span></div>
+        <label class="check"><input type="checkbox" name="notify_finished"> When finished</label>
+        <label class="check"><input type="checkbox" name="notify_failed"> When it fails</label>
+      </div>
+      <div class="group">
+        <div class="gt">Keep / delete <span class="hint">(blank = keep everything; deletions wait for your OK on the Files tab)</span></div>
+        <label>Keep newest runs <input name="keep_runs" inputmode="numeric" placeholder="all"><span class="hint">per camera</span></label>
+        <label>Keep runs newer than (days) <input name="keep_days" inputmode="decimal" placeholder="all"></label>
+        <label>Keep up to (GB) <input name="keep_gb" inputmode="decimal" placeholder="all"><span class="hint">newest first, all cameras</span></label>
+        <label class="check full"><input type="checkbox" name="protected"> Protected: never delete this job's files (keep rules and Delete buttons are ignored)</label>
+        <label class="check full" id="ackWrap"><input type="checkbox" name="series_rolling_ok">
+          <span>I understand: keep rules also delete old frames, so the video made from this job's frames will only cover the frames that are kept.</span></label>
+      </div>
+      <div class="est" id="est">…</div>
+    </div>
+    <div class="dlg-foot">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" id="saveBtn" value="default">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pv" class="viewer">
+  <div class="dlg-head" id="pvTitle">Preview</div>
+  <div class="dlg-body">
+    <img id="pvImg" alt="latest frame">
+    <div class="line" id="pvInfo" style="margin-top:8px"></div>
+  </div>
+  <div class="dlg-foot">
+    <a class="btn" id="pvVideo" target="_blank" rel="noopener">Video so far</a>
+    <button data-close="pv">Close</button>
+  </div>
+</dialog>
+
+<dialog id="fv" class="viewer">
+  <div class="dlg-head" id="fvTitle">Frames</div>
+  <div class="dlg-body">
+    <img id="fvImg" alt="frame">
+  </div>
+  <div class="dlg-foot viewer">
+    <div class="nav" style="flex:1">
+      <button data-fv="first" title="First">⏮</button><button data-fv="prev" title="Previous (←)">◀</button>
+      <span class="line" id="fvInfo"></span>
+      <button data-fv="next" title="Next (→)">▶</button><button data-fv="last" title="Last">⏭</button>
+    </div>
+    <a class="btn" id="fvOpen" target="_blank" rel="noopener">Full size</a>
+    <button data-close="fv">Close</button>
+  </div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const RATES = [["x60", "storm"], ["x150", "clouds"], ["x300", "sunrise/sunset"], ["x900", "full daylight"], ["24h", "daily frame"]];
+let S = null, editing = null, estTimer = null, pvTimer = null, tab = "jobs";
+const expanded = new Set();          // expanded rows survive the 5 s refresh
+let armed = null;                // two-tap buttons: id armed until this time
+const FV = { list: [], i: 0, title: "" };
+
+// ------------------------------------------------------------ HA theme
+// The page runs in an iframe on the same origin as Home Assistant, so it can read the active
+// theme's CSS variables from the HA frontend and use them (works for light/dark and custom themes).
+const THEME = {
+  "--bg": ["--primary-background-color"], "--card": ["--ha-card-background", "--card-background-color"],
+  "--text": ["--primary-text-color"], "--muted": ["--secondary-text-color"], "--line": ["--divider-color"],
+  "--accent": ["--primary-color"], "--accent-text": ["--text-primary-color"], "--ok": ["--success-color"],
+  "--run": ["--info-color", "--primary-color"], "--bad": ["--error-color"], "--warn": ["--warning-color"],
+  "--header-bg": ["--app-header-background-color", "--primary-color"], "--header-text": ["--app-header-text-color", "--text-primary-color"],
+  "--input-bg": ["--input-fill-color", "--secondary-background-color"],
+  "--radius": ["--ha-card-border-radius"], "--font": ["--ha-font-family-body", "--paper-font-body1_-_font-family"],
+};
+function applyHaTheme() {
+  let inHa = false;
+  try {
+    const top = window.parent !== window ? window.parent : null;
+    if (top) {
+      const root = top.document.documentElement, ha = top.document.querySelector("home-assistant");
+      const css = [getComputedStyle(root), ha ? getComputedStyle(ha) : null].filter(Boolean);
+      inHa = true;
+      for (const [mine, theirs] of Object.entries(THEME)) {
+        for (const name of theirs) {
+          const v = css.map(c => c.getPropertyValue(name).trim()).find(Boolean);
+          if (v) { document.documentElement.style.setProperty(mine, v); break; }
+        }
+      }
+      document.documentElement.style.colorScheme = top.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      // On phones HA draws its own top bar above the iframe, so hide ours there.
+      document.body.classList.toggle("in-ha-narrow", top.innerWidth <= 870);
+    }
+  } catch (e) { /* not inside Home Assistant (local test): keep the fallbacks */ }
+  document.body.classList.toggle("in-ha", inHa);
+}
+
+// ------------------------------------------------------------ helpers
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+  if (!r.ok && j.ok === undefined) j.ok = false;
+  return j;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3200); }
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function fmt(iso, withDay = true) {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat(undefined, { timeZone: S.time_zone, weekday: withDay ? "short" : undefined,
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+}
+function tsIso(ts) { const m = /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(ts || ""); return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` : null; }
+function fmtTs(ts, withDay = false) { const i = tsIso(ts); return i ? fmt(i, withDay) : ts; }
+function mb(b) { return b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e5 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB"; }
+function isoFromStart(start) {   // one-time jobs are stored as "YYYY-MM-DD HH:MM:SSZ"
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(:\d{2})?)Z$/.exec(start || "");
+  return m ? `${m[1]}T${m[2]}${m[3] ? "" : ":00"}Z` : null;
+}
+function camName(id) { return (S.cameras.find(c => c.id === id) || {}).name || id; }
+function row(id, summary, details) {
+  return `<div class="row${expanded.has(id) ? " open" : ""}" data-row="${esc(id)}"><div class="sum" data-toggle="${esc(id)}">${summary}<span class="chev">›</span></div>
+    <div class="det">${details}</div></div>`;
+}
+function armBtn(id, label, armedLabel, attrs, cls = "danger") {
+  const on = armed && armed.id === id && armed.until > Date.now();
+  return `<button class="${cls}${on ? " armed" : ""}" data-arm="${esc(id)}" ${attrs}>${on ? armedLabel : label}</button>`;
+}
+function fileBtns(kind, name) {
+  const u = `api/files/${kind}/${encodeURIComponent(name)}`;
+  return `<a class="btn" href="${u}" target="_blank" rel="noopener" title="Open in the browser's own player">Play</a>` +
+         `<a class="btn" href="${u}?download=1" download="${esc(name)}">Download</a>`;
+}
+function badge(id, n, cls = "") { $(id).innerHTML = n ? `<span class="badge ${cls}">${n}</span>` : ""; }
+
+// ------------------------------------------------------------ rendering
+function render() {
+  const meta = `${S.free_gb} GB free · ${S.time_zone}`;
+  $("#meta").textContent = meta; $("#meta2").textContent = meta;
+  $("#banners").innerHTML = S.file_errors.length
+    ? `<div class="banner"><b>jobs.yaml has problems</b> (those entries are kept but ignored):<br>${S.file_errors.map(esc).join("<br>")}</div>` : "";
+  const camBad = S.cameras.filter(c => c.status === "login_failed" || c.status === "unreachable").length;
+  const waiting = S.cleanup.pending.filter(p => p.needs_confirmation).length;
+  badge("#b-jobs", S.running.length); badge("#b-runs", S.running.length);
+  badge("#b-cameras", camBad, "bad"); badge("#b-files", waiting, "warn");
+  renderJobs(); renderRuns(); renderCams(); renderFiles();
+}
+
+function jobWhat(j) {
+  if (j.output === "video") return `${j.duration_hms} · ${esc(j.rate_described)} · ${j.frames_planned.toLocaleString()} frames → ${j.video_seconds} s video${j.keep_frames ? " + frames" : ""}`;
+  return j.duration_hms === "00:00:00" ? "1 frame per run (frames only)"
+    : `${j.duration_hms} · ${esc(j.rate_described)} · ${j.frames_planned.toLocaleString()} frames (frames only)`;
+}
+function keepText(j) {
+  const r = [];
+  if (j.keep_runs) r.push(`newest ${j.keep_runs} runs per camera`);
+  if (j.keep_days) r.push(`runs newer than ${j.keep_days} days`);
+  if (j.keep_gb) r.push(`up to ${j.keep_gb} GB`);
+  return j.protected ? "protected: never deleted" : r.length ? "keep " + r.join(", ") : "keep everything";
+}
+
+function renderJobs() {
+  $("#jobs").innerHTML = S.jobs.length ? S.jobs.map(j => {
+    const sched = j.repeat === "daily" ? `Daily${j.days.length ? " (" + j.days.join(", ") + ")" : ""} at ${esc(j.start)}`
+                                       : `Once at ${fmt(isoFromStart(j.start))}`;
+    const dot = j.status === "running" ? "run" : j.status === "disabled" ? "off" : (j.last && j.last.status === "failed") ? "bad" : "ok";
+    let sub;
+    if (j.runs.length) {
+      const r = j.runs[0];
+      sub = `Running · ${r.frames}/${r.frames_planned} frames · ends ${fmt(r.ends, false)}`;
+    } else sub = j.status === "disabled" ? "Disabled" : j.next_start ? `Next ${fmt(j.next_start)}` : "Not scheduled";
+    const summary = `<span class="dot ${dot}"></span><div class="main"><div class="t">${esc(j.name)}</div>
+      <div class="s">${j.cameras.map(esc).join(" + ")} · ${sub}</div></div>`;
+    const runs = j.runs.map(r => {
+      const pct = 100 * (r.frames + r.missed_frames) / Math.max(1, r.frames_planned);
+      return `<div class="line">${esc(r.camera)}: ${r.frames}/${r.frames_planned} frames${r.missed_frames ? ` · ${r.missed_frames} missed` : ""} · ends ${fmt(r.ends, false)}</div>
+        <div class="bar"><div style="width:${Math.min(100, pct)}%"></div></div>`;
+    }).join("");
+    let series = "";
+    if (j.saves_frames) {
+      const lrs = Object.entries(j.last_render || {}).filter(([, v]) => v);
+      series = `${j.frames_on_disk.toLocaleString()} saved · video from frames ${j.render_schedule === "off" ? "only when asked" : j.render_schedule}` +
+        (j.rendering.length ? " · <b>rendering…</b>" : lrs.map(([c, lr]) => `<br>${esc(c)}: last ${fmt(lr.rendered_at)} (${lr.frames} frames, ${lr.video_seconds} s, ${mb(lr.video_bytes)})`).join(""));
+    }
+    const notify = j.notify_finished && j.notify_failed ? "finished and failed" : j.notify_finished ? "finished only"
+                 : j.notify_failed ? "failed only" : "off";
+    const details = `${runs}<div class="kv">
+        <span>Slug</span><span class="mono">${esc(j.slug)}</span>
+        <span>When</span><span>${sched}${j.next_start ? " · next " + fmt(j.next_start) : ""}</span>
+        <span>What</span><span>${jobWhat(j)}</span>
+        ${j.saves_frames ? `<span>Frames</span><span>${series}</span>` : ""}
+        <span>Notify</span><span>${notify}</span>
+        <span>Files</span><span>${keepText(j)}</span>
+        ${j.last ? `<span>Last run</span><span>${esc(j.last.status)} ${fmt(j.last.at)} · ${j.last.frames} frames${j.last.missed ? `, ${j.last.missed} missed` : ""}</span>` : ""}
+      </div><div class="btns">
+        ${j.runs.map(r => `<button data-pv="${esc(r.key)}">Preview${j.runs.length > 1 ? " " + esc(r.camera) : ""}</button>`).join("")}
+        ${j.runs.length ? `<button data-act="cancel" data-slug="${esc(j.slug)}">Stop run</button>` : ""}
+        ${j.saves_frames ? `<button data-act="render" data-slug="${esc(j.slug)}" ${j.rendering.length || !j.frames_on_disk ? "disabled" : ""}>Make video now</button>` : ""}
+        <button data-act="${j.enabled ? "disable" : "enable"}" data-slug="${esc(j.slug)}">${j.enabled ? "Disable" : "Enable"}</button>
+        <button data-edit="${esc(j.slug)}">Edit</button>
+        <button data-dup="${esc(j.slug)}">Duplicate</button>
+        ${armBtn("deljob:" + j.slug, "Delete job", "Really delete the job?", `data-deljob="${esc(j.slug)}"`)}
+      </div><div class="hint" style="margin-top:6px">Deleting a job keeps the files it already made.</div>`;
+    return row("job:" + j.slug, summary, details);
+  }).join("") : `<div class="empty">No jobs yet. Press “+ New job”.</div>`;
+}
+
+function renderRuns() {
+  const running = S.running.map(r => row("live:" + r.key,
+    `<span class="dot run"></span><div class="main"><div class="t">${esc(r.name)}</div>
+      <div class="s">${esc(r.camera)} · running · ${r.frames}/${r.frames_planned} frames · started ${fmt(r.occurrence, false)}</div></div>`,
+    `<div class="kv"><span>Ends</span><span>${fmt(r.ends)}</span><span>Missed</span><span>${r.missed_frames}</span></div>
+     <div class="btns"><button data-pv="${esc(r.key)}">Preview</button></div>`)).join("");
+  const done = S.history.map(h => {
+    const st = h.status === "failed" ? "bad" : h.status === "missed" ? "bad" : "ok";
+    const chips = (h.kept ? `<span class="chip keep">keep</span> ` : "") + (h.pending_delete ? `<span class="chip del">to delete</span> ` : "")
+                + (h.status !== "done" ? `<span class="chip ${h.status === "failed" || h.status === "missed" ? "failed" : ""}">${esc(h.status)}</span>` : "");
+    const what = h.video ? `${h.video_seconds ? h.video_seconds + " s video" : "video"}` : h.frames_on_disk ? `${h.frames_on_disk} frames` : h.on_disk ? "files" : "nothing on disk";
+    const summary = `<span class="dot ${st}"></span><div class="main"><div class="t">${esc(h.name)} ${chips}</div>
+      <div class="s">${fmt(h.occurrence || h.at)} · ${esc(h.camera)} · ${what}</div></div>`;
+    const canDelete = h.on_disk && !h.protected && !h.kept;
+    const details = `<div class="kv">
+        <span>Result</span><span>${esc(h.status)}${h.reason ? ": " + esc(h.reason) : ""}${h.message ? `<div class="line">${esc(h.message)}</div>` : ""}</span>
+        <span>Frames</span><span>${h.frames || 0}${h.missed ? ` (${h.missed} missed)` : ""}${h.frames_on_disk ? ` · ${h.frames_on_disk} saved` : ""}</span>
+        ${h.video_bytes ? `<span>Video</span><span>${h.video_seconds ? h.video_seconds + " s · " : ""}${mb(h.video_bytes)}</span>` : ""}
+        <span>On disk</span><span>${h.on_disk ? mb(h.bytes_on_disk) : "nothing (deleted or never written)"}</span>
+        ${h.protected ? `<span>Protected</span><span>the job is protected; its files are never deleted</span>` : ""}
+        ${h.pending_delete ? `<span>Clean-up</span><span>selected by the job's keep rules (see Files)</span>` : ""}
+        <span>Run id</span><span class="mono">${esc(h.run_id || "")}</span>
+      </div><div class="btns">
+        ${h.video ? fileBtns("videos", h.video) : ""}
+        ${h.frames_on_disk ? `<button data-frames-run="${esc(h.run_id)}" data-title="${esc(h.name + " · " + h.camera)}">Frames</button>` : ""}
+        ${h.on_disk ? `<button data-keep="${esc(h.run_id)}" data-on="${h.kept ? 0 : 1}">${h.kept ? "Remove Keep" : "Keep"}</button>` : ""}
+        ${canDelete ? armBtn("delrun:" + h.run_id, "Delete files", `Really delete ${mb(h.bytes_on_disk)}?`, `data-delrun="${esc(h.run_id)}"`) : ""}
+      </div>`;
+    return row("run:" + (h.run_id || h.at), summary, details);
+  }).join("");
+  $("#runs").innerHTML = (running + done) || `<div class="empty">Nothing has run yet.</div>`;
+}
+
+function renderCams() {
+  $("#cams").innerHTML = S.cameras.map(c => {
+    const bad = c.status === "login_failed" || c.status === "unreachable";
+    const cls = bad ? "bad" : c.status === "capturing" ? "run" : c.status === "ok" ? "ok" : "";
+    const failNewer = c.last_fail && (!c.last_ok || c.last_fail > c.last_ok);
+    const sub = bad ? (c.status === "login_failed" ? "login rejected" : `unreachable: ${esc(c.last_error || "")}`)
+      : c.last_ok ? `${esc(c.status)} · last frame ${fmt(c.last_ok, false)} · ${c.last_ms} ms` : esc(c.check);
+    const summary = `<span class="dot ${cls}"></span><div class="main"><div class="t">${esc(c.name)} <span class="mono">${esc(c.id)}</span></div>
+      <div class="s">${sub}</div></div>`;
+    const details = `<div class="kv">
+        <span>Address</span><span class="mono">${esc(c.host)}</span>
+        <span>Last frame</span><span>${c.last_ok ? `${fmt(c.last_ok)} · ${c.last_ms} ms (avg ${c.avg_ms} ms)` : "—"}</span>
+        <span>Picture</span><span>${c.resolution || "—"}${c.frame_kb ? ` · ${c.frame_kb} kB per frame` : ""}</span>
+        <span>Since start</span><span>${c.frames_ok.toLocaleString()} frames${c.failures ? ` · ${c.failures} failed` : ""}</span>
+        ${c.last_fail ? `<span>${failNewer ? "Failing" : "Last failure"}</span><span style="color:${failNewer ? "var(--bad)" : "inherit"}">${fmt(c.last_fail)}: ${esc(c.last_error || "")}${c.consecutive_failures > 1 ? ` (${c.consecutive_failures} in a row)` : ""}</span>` : ""}
+        ${c.active_jobs.length ? `<span>Busy with</span><span>${c.active_jobs.map(esc).join(", ")}</span>` : ""}
+        <span>Startup check</span><span>${esc(c.check)}</span>
+      </div>${c.login_failed ? `<button data-retry="${esc(c.id)}">Retry camera login</button>` : ""}`;
+    return row("cam:" + c.id, summary, details);
+  }).join("");
+}
+
+function renderFiles() {
+  $("#mediaLink").href = "/media-browser/browser/" + encodeURIComponent(",media-source://media_source/local/" + S.media_dir);
+  $("#filesMeta").textContent = `${S.free_gb} GB free`;
+  const C = S.cleanup;
+  const wait = C.pending.filter(p => p.needs_confirmation), auto = C.pending.filter(p => !p.needs_confirmation);
+  const last = C.last ? `<div class="line">Last clean-up ${fmt(C.last.at)}: ${C.last.deleted_runs} run(s) deleted${C.last.deleted_runs ? ` (${mb(C.last.deleted_bytes)})` : ""}, ${C.last.pending_runs} waiting.</div>` : "";
+  const item = p => `<div class="row" style="border:0"><div class="sum" style="cursor:default;min-height:40px;padding:6px 0">
+      <div class="main"><div class="t">${esc(p.name)} · ${esc(p.camera)} · ${fmt(p.occurrence)}</div>
+      <div class="s">${mb(p.bytes)}${p.video ? " · video" : ""}${p.frames ? ` · ${p.frames} frames` : ""} · ${esc(p.reasons.join(", "))}</div></div>
+      <button data-keep="${esc(p.run_id)}" data-on="1">Keep</button></div></div>`;
+  $("#cleanup").innerHTML = `
+    <label class="check"><input type="checkbox" id="autoDel" ${C.auto_delete ? "checked" : ""}>
+      Delete automatically once I've confirmed a job's keep rules</label>
+    <div class="hint" style="margin:2px 0 10px 24px">Off: every clean-up waits here for you. On: after the first confirmation, a job's confirmed
+      rules delete daily at 04:00 by themselves; new or changed rules still ask first. Runs marked Keep and protected jobs are never deleted.</div>
+    ${wait.length ? `<div class="banner" style="margin:6px 0"><b>${wait.length} run(s), ${mb(wait.reduce((a, p) => a + p.bytes, 0))}, waiting for your OK.</b>
+        ${C.first_delete_confirmed ? "" : "<br>This is the first clean-up: nothing has been deleted yet."}
+        <div style="margin-top:6px">${wait.map(item).join("")}</div>
+        <div class="btns" style="margin-top:8px">${armBtn("confirm", wait.length === 1 ? "Delete this run" : `Delete these ${wait.length} runs`, "Really delete them? This can't be undone",
+          `data-confirm="${esc(wait.map(p => p.run_id).join(","))}"`)}</div></div>`
+      : `<div class="line">Nothing waiting for confirmation.</div>`}
+    ${auto.length ? `<div class="line" style="margin-top:8px">${auto.length} run(s) (${mb(auto.reduce((a, p) => a + p.bytes, 0))}) will be deleted at the next automatic clean-up.</div>
+        <div>${auto.map(item).join("")}</div>` : ""}
+    ${last}<div class="btns" style="margin-top:8px"><button data-cleanup-run>Run clean-up now</button></div>`;
+  $("#sets").innerHTML = S.frame_sets.length ? S.frame_sets.map(f => {
+    const summary = `<span class="dot ${f.rendering ? "run" : "ok"}"></span><div class="main"><div class="t">${esc(f.name)} ${f.has_job ? "" : `<span class="chip">no job</span>`}</div>
+      <div class="s">${esc(f.camera)} · ${f.frames.toLocaleString()} frames · ${fmtTs(f.first)} – ${fmtTs(f.last)}</div></div>`;
+    const lr = f.last_render;
+    const details = `<div class="kv"><span>Slug</span><span class="mono">${esc(f.slug)}</span>
+        <span>Frames</span><span>${f.frames.toLocaleString()}, ${fmtTs(f.first, true)} to ${fmtTs(f.last, true)}</span>
+        <span>Video</span><span>${f.rendering ? "rendering…" : lr ? `${lr.video_seconds} s, ${mb(lr.video_bytes)}, made ${fmt(lr.rendered_at)} from ${lr.frames} frames` : "not made yet"}</span>
+        ${f.protected ? `<span>Protected</span><span>never deleted by the app</span>` : ""}</div>
+      <div class="btns"><button data-frames-set="${esc(f.slug)}" data-cam="${esc(f.camera)}" data-title="${esc(f.name + " · " + f.camera)}">View frames</button>
+        ${lr && !f.rendering ? fileBtns("series", `${f.slug}__${f.camera}__series.mp4`) : ""}
+        <button data-render-set="${esc(f.slug)}" data-cam="${esc(f.camera)}" ${f.rendering ? "disabled" : ""}>Make video</button></div>`;
+    return row("set:" + f.slug + "__" + f.camera, summary, details);
+  }).join("") : `<div class="empty">No saved frames yet. Frames-only jobs and jobs with “keep every frame” save them.</div>`;
+}
+
+// ------------------------------------------------------------ tabs + refresh
+function showTab(t) {
+  tab = t;
+  for (const b of $("#tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === t);
+  for (const s of document.querySelectorAll("main > section")) s.classList.toggle("hidden", s.id !== "t-" + t);
+  try { localStorage.setItem("tl_tab", t); } catch (e) {}
+}
+async function refresh() {
+  applyHaTheme();
+  try { S = await api("api/state"); render(); }
+  catch (e) { $("#meta2").textContent = "Can't reach the app: " + e; }
+}
+const busy = () => $("#dlg").open || $("#pv").open || $("#fv").open || document.hidden;
+
+// ------------------------------------------------------------ preview (running job)
+function openPreview(key) {
+  const r0 = S.running.find(x => x.key === key) || { name: key };
+  $("#pvTitle").textContent = `Preview: ${r0.name}${r0.camera ? " · " + r0.camera : ""}`;
+  $("#pvVideo").href = `api/runs/${encodeURIComponent(key)}/sofar.mp4?t=${Date.now()}`;
+  const img = $("#pvImg");
+  const load = () => {
+    img.src = `api/runs/${encodeURIComponent(key)}/latest.jpg?t=${Date.now()}`;
+    const run = S.running.find(x => x.key === key);
+    $("#pvVideo").classList.toggle("hidden", !(run && run.has_video));
+    $("#pvInfo").textContent = run ? `Latest frame · ${run.frames}/${run.frames_planned} frames · refreshes every 5 s.` +
+      (run.has_video ? " The video so far trails by about 20 frames (encoder look-ahead)." : " The video so far appears after about 20 frames.")
+      : "This run has finished.";
+  };
+  img.onerror = () => { $("#pvInfo").textContent = "No frame yet."; };
+  load(); clearInterval(pvTimer);
+  pvTimer = setInterval(async () => { try { S = await api("api/state"); } catch (e) {} load(); }, 5000);
+  $("#pv").showModal();
+}
+
+// ------------------------------------------------------------ frames viewer
+async function openFrames(url, title, startAtEnd) {
+  const r = await api(url);
+  if (!r.frames || !r.frames.length) return toast("No frames on disk");
+  FV.list = r.frames; FV.i = startAtEnd ? r.frames.length - 1 : 0; FV.title = title;
+  $("#fvTitle").textContent = title; showFrame(); $("#fv").showModal();
+}
+function showFrame() {
+  const n = FV.list.length; FV.i = Math.max(0, Math.min(n - 1, FV.i));
+  const name = FV.list[FV.i], u = `api/files/frames/${encodeURIComponent(name)}`;
+  $("#fvImg").src = u; $("#fvOpen").href = u;
+  const ts = name.replace(/\.jpg$/, "").split("__").pop();
+  $("#fvInfo").textContent = `${FV.i + 1} of ${n.toLocaleString()} · ${fmtTs(ts, true)}`;
+  if (FV.i + 1 < n) { const pre = new Image(); pre.src = `api/files/frames/${encodeURIComponent(FV.list[FV.i + 1])}`; }
+}
+function fvStep(how) { FV.i = how === "first" ? 0 : how === "last" ? FV.list.length - 1 : FV.i + (how === "next" ? 1 : -1); showFrame(); }
+document.addEventListener("keydown", e => {
+  if (!$("#fv").open) return;
+  if (e.key === "ArrowRight") fvStep("next"); else if (e.key === "ArrowLeft") fvStep("prev");
+});
+let touchX = null;
+$("#fvImg").addEventListener("touchstart", e => { touchX = e.touches[0].clientX; }, { passive: true });
+$("#fvImg").addEventListener("touchend", e => {
+  if (touchX === null) return; const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+  if (Math.abs(dx) > 40) fvStep(dx < 0 ? "next" : "prev");
+});
+
+// ------------------------------------------------------------ editor
+function openEditor(job, mode) {
+  editing = mode === "edit" ? job.slug : null;
+  const f = $("#form");
+  $("#dlgTitle").textContent = mode === "edit" ? `Edit “${job.name}”` : mode === "dup" ? "Duplicate job" : "New job";
+  $("#camChecks").innerHTML = S.cameras.map(c => `<label><input type="checkbox" value="${esc(c.id)}">${esc(c.name)} <span class="mono">${esc(c.id)}</span></label>`).join("")
+    + (S.cameras.length > 1 ? `<button type="button" data-allcams style="min-height:28px;padding:2px 10px;font-size:12px">All</button>` : "");
+  $("#days").innerHTML = DAYS.map(d => `<label><input type="checkbox" value="${d}">${d}</label>`).join("");
+  $("#quick").innerHTML = ["now", "sunset-45m", "sunrise-45m", "00:00Z", "16:00Z"]
+    .map(q => `<button type="button" data-q="${q}">${q}</button>`).join("");
+  $("#rateQuick").innerHTML = RATES.map(([r, l]) => `<button type="button" data-rate="${r}">${r} (${l})</button>`).join("");
+  const v = job || { cameras: S.cameras.slice(0, 1).map(c => c.id), name: "", slug: "", output: "video", start: "now", repeat: "none",
+                     days: [], duration: "01:00:00", rate: "x300", keep_frames: false, render: "auto",
+                     notify_finished: true, notify_failed: true, protected: false };
+  for (const cb of $("#camChecks").querySelectorAll("input")) cb.checked = (v.cameras || []).includes(cb.value);
+  f.name.value = mode === "dup" ? `${v.name} (copy)` : v.name;
+  f.slug.value = mode === "edit" ? v.slug : ""; f.slug.disabled = mode === "edit";
+  $("#slugHint").textContent = mode === "edit" ? "fixed: part of this job's file names" : "a-z 0-9 - only; in file names";
+  f.output.value = v.output; f.start.value = v.start; f.repeat.value = v.repeat;
+  f.duration.value = v.duration; f.rate.value = v.rate || "x300"; f.keep_frames.checked = !!v.keep_frames;
+  f.render.value = v.render || "auto";
+  f.notify_finished.checked = v.notify_finished !== false; f.notify_failed.checked = v.notify_failed !== false;
+  f.protected.checked = !!v.protected; f.series_rolling_ok.checked = !!v.series_rolling_ok;
+  f.keep_runs.value = v.keep_runs ?? ""; f.keep_days.value = v.keep_days ?? ""; f.keep_gb.value = v.keep_gb ?? "";
+  for (const cb of $("#days").querySelectorAll("input")) cb.checked = (v.days || []).includes(cb.value);
+  syncForm(); $("#dlg").showModal(); estimate();
+}
+function formData() {
+  const f = $("#form");
+  return { cameras: [...$("#camChecks").querySelectorAll("input:checked")].map(c => c.value),
+           name: f.name.value.trim(), slug: f.slug.value.trim(),
+           output: f.output.value, start: f.start.value.trim(), repeat: f.repeat.value,
+           days: [...$("#days").querySelectorAll("input:checked")].map(c => c.value),
+           duration: f.duration.value.trim(), rate: f.rate.value.trim(), keep_frames: f.keep_frames.checked,
+           render: f.render.value, notify_finished: f.notify_finished.checked, notify_failed: f.notify_failed.checked,
+           protected: f.protected.checked, series_rolling_ok: f.series_rolling_ok.checked,
+           keep_runs: f.keep_runs.value.trim(), keep_days: f.keep_days.value.trim(), keep_gb: f.keep_gb.value.trim() };
+}
+function syncForm() {
+  const f = $("#form"), out = f.output.value;
+  $("#daysWrap").classList.toggle("hidden", f.repeat.value !== "daily");
+  for (const b of $("#rateQuick").querySelectorAll("button")) b.classList.toggle("primary", b.dataset.rate === f.rate.value.trim());
+  $("#keepWrap").classList.toggle("hidden", out !== "video");
+  const frames = out === "frames" || (out === "video" && f.keep_frames.checked);
+  $("#renderWrap").classList.toggle("hidden", !frames);
+  const rules = [f.keep_runs, f.keep_days, f.keep_gb].some(i => i.value.trim() && i.value.trim() !== "0");
+  $("#ackWrap").classList.toggle("hidden", !(rules && frames));
+}
+function scheduleEstimate() { clearTimeout(estTimer); estTimer = setTimeout(estimate, 250); }
+async function estimate() {
+  const e = await api("api/estimate", { method: "POST", body: JSON.stringify({ ...formData(), edit_slug: editing }) });
+  const box = $("#est");
+  if (!e.valid) { box.className = "est err"; box.textContent = e.error || e.summary; $("#saveBtn").disabled = true; return; }
+  box.className = "est"; $("#saveBtn").disabled = !!e.name_error;
+  box.innerHTML = `<b>${esc(e.summary)}</b><br>Starts ${esc(e.starts)} · ${esc(e.rate)} · ${esc(e.duration)}<br>` +
+    (e.file_name ? `File: <span class="fileline">${esc(e.file_name)}</span>${esc(e.file_more || "")}<br>` : "") +
+    (e.frames_name ? `Frames: <span class="fileline">${esc(e.frames_name)}</span>${e.frames_files > 1 ? ` + ${(e.frames_files - 1).toLocaleString()} more, one per frame time` : ""}${esc(e.frames_more || "")}<br>` : "") +
+    (e.name_error ? `<span style="color:var(--bad)">${esc(e.name_error)}</span><br>` : "") + `<span class="hint">${e.free_space_gb} GB free</span>`;
+}
+
+// ------------------------------------------------------------ events
+document.addEventListener("click", async ev => {
+  const tgl = ev.target.closest("[data-toggle]");
+  if (tgl && !ev.target.closest("button, a")) {
+    const id = tgl.dataset.toggle; expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+    tgl.parentElement.classList.toggle("open"); return;
+  }
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.tab) return showTab(b.dataset.tab);
+  if (b.hasAttribute("data-new")) return openEditor(null, "new");
+  if (b.hasAttribute("data-allcams")) { for (const cb of $("#camChecks").querySelectorAll("input")) cb.checked = true; return scheduleEstimate(); }
+  if (b.dataset.close) { clearInterval(pvTimer); return $("#" + b.dataset.close).close(); }
+  if (b.dataset.fv) return fvStep(b.dataset.fv);
+  if (b.dataset.rate) { $("#form").rate.value = b.dataset.rate; syncForm(); return scheduleEstimate(); }
+  if (b.dataset.q) { const f = $("#form"); f.start.value = b.dataset.q; if (b.dataset.q.endsWith("Z")) f.repeat.value = "daily";
+                     syncForm(); return scheduleEstimate(); }
+  if (b.dataset.pv) return openPreview(b.dataset.pv);
+  if (b.dataset.framesRun) return openFrames(`api/runs/${encodeURIComponent(b.dataset.framesRun)}/frames`, b.dataset.title, false);
+  if (b.dataset.framesSet) return openFrames(`api/frames/${encodeURIComponent(b.dataset.framesSet)}/${encodeURIComponent(b.dataset.cam)}/list`, b.dataset.title, true);
+  if (b.dataset.edit) return openEditor(S.jobs.find(j => j.slug === b.dataset.edit), "edit");
+  if (b.dataset.dup) return openEditor(S.jobs.find(j => j.slug === b.dataset.dup), "dup");
+  if (b.dataset.retry) { b.disabled = true; const r = await api(`api/cameras/${b.dataset.retry}/retry_login`, { method: "POST" });
+                         toast(r.ok ? "Login OK" : "Still rejected: " + (r.check || r.error)); return refresh(); }
+  if (b.dataset.renderSet) { b.disabled = true;
+    const r = await api(`api/frames/${encodeURIComponent(b.dataset.renderSet)}/${encodeURIComponent(b.dataset.cam)}/render`, { method: "POST" });
+    toast(r.ok ? "Making the video" : r.error); return refresh(); }
+  if (b.dataset.keep) {
+    const r = await api(`api/runs/${encodeURIComponent(b.dataset.keep)}/keep`, { method: "POST", body: JSON.stringify({ keep: b.dataset.on === "1" }) });
+    toast(r.ok ? (b.dataset.on === "1" ? "Marked Keep: never deleted by keep rules" : "Keep mark removed") : r.error); return refresh();
+  }
+  if (b.hasAttribute("data-cleanup-run")) { b.disabled = true; const r = await api("api/cleanup/run", { method: "POST" });
+    toast(`Deleted ${r.deleted_runs} run(s)${r.pending_runs ? `, ${r.pending_runs} waiting for your OK` : ""}`); return refresh(); }
+  if (b.dataset.arm) {             // two-tap buttons
+    if (!(armed && armed.id === b.dataset.arm && armed.until > Date.now())) {
+      armed = { id: b.dataset.arm, until: Date.now() + 4000 }; render(); setTimeout(() => { if (!busy()) render(); }, 4100); return;
+    }
+    armed = null; b.disabled = true;
+    let r;
+    if (b.dataset.deljob) { r = await api(`api/jobs/${b.dataset.deljob}`, { method: "DELETE" }); toast(r.ok ? "Job deleted (its files are kept)" : r.error); }
+    else if (b.dataset.delrun) { r = await api(`api/runs/${encodeURIComponent(b.dataset.delrun)}/delete`, { method: "POST" }); toast(r.ok ? `Deleted ${mb(r.bytes)}` : r.error); }
+    else if (b.dataset.confirm) { r = await api("api/cleanup/confirm", { method: "POST", body: JSON.stringify({ run_ids: b.dataset.confirm.split(",") }) });
+      toast(r.ok ? `Deleted ${r.deleted} run(s), ${mb(r.bytes)}${r.skipped ? ` (${r.skipped} no longer selected, kept)` : ""}` : r.error); }
+    return refresh();
+  }
+  if (b.dataset.act) { b.disabled = true; const r = await api(`api/jobs/${b.dataset.slug}/${b.dataset.act}`, { method: "POST" });
+                       toast(r.ok ? (b.dataset.act === "render" ? "Making the video" : "Done") : r.error); return refresh(); }
+});
+document.addEventListener("change", async ev => {
+  if (ev.target.id === "autoDel") {
+    const r = await api("api/cleanup/settings", { method: "POST", body: JSON.stringify({ auto_delete: ev.target.checked }) });
+    toast(ev.target.checked ? "Confirmed keep rules will now delete by themselves" : "Every clean-up now waits for your OK"); refresh();
+  }
+});
+$("#form").addEventListener("input", () => { syncForm(); scheduleEstimate(); });
+$("#form").addEventListener("change", () => { syncForm(); scheduleEstimate(); });
+$("#form").addEventListener("submit", async ev => {
+  if (ev.submitter?.value === "cancel") return;
+  ev.preventDefault();
+  const body = JSON.stringify(formData());
+  const r = editing ? await api(`api/jobs/${editing}`, { method: "PUT", body })
+                    : await api("api/jobs", { method: "POST", body });
+  if (!r.ok) { const box = $("#est"); box.className = "est err"; box.textContent = r.error; return; }
+  $("#dlg").close(); toast(editing ? "Saved" : `Scheduled ${r.slug}`); refresh();
+});
+$("#pv").addEventListener("close", () => clearInterval(pvTimer));
+window.addEventListener("resize", applyHaTheme);
+
+try { const t = localStorage.getItem("tl_tab"); if (t) tab = t; } catch (e) {}
+showTab(["jobs", "runs", "cameras", "files"].includes(tab) ? tab : "jobs");
+refresh();
+setInterval(() => { if (!busy()) refresh(); }, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+test_output/
+_to_delete/
+__pycache__/
+.pytest_cache/
+*.pyc
+options.yaml
+secrets.yaml

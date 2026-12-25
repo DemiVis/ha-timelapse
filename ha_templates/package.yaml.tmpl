@@ -1,0 +1,116 @@
+# __APP_NAME__ — Home Assistant package.
+# GENERATED from ha_templates/package.yaml.tmpl by tools/render_ha.py: edit the template, not this file.
+#
+# Install: copy to /config/packages/__APP__.yaml and add under `homeassistant: packages:`
+#   __APP__: !include packages/__APP__.yaml
+#
+# Everything else (status sensors, the new-job form, per-job switches/buttons) is created by the
+# add-on itself over MQTT. These scripts let automations, dashboards and Assist schedule jobs.
+
+script:
+  __APP___schedule:
+    alias: "__APP_NAME__: schedule a job"
+    description: >-
+      Schedule a one-time or daily __APP_NAME__ job. Anything left blank comes from the preset (if
+      given) or the defaults. Rates: x300 (speed-up at playback fps), an interval like 10s, or a
+      preset name.
+    icon: mdi:calendar-plus
+    mode: queued
+    fields:
+      camera:
+        name: Camera(s)
+        description: >-
+          Camera id from the app configuration (e.g. front), several separated by commas
+          (front, back), or "all". Each camera records its own video or frames.
+        required: true
+        selector:
+          text:
+      preset:
+        name: Preset
+        selector:
+          select:
+            options: [sunset, sunrise, storm, clouds, daylight, daily-frame]
+      start:
+        name: Start
+        description: now, 16:00, 2026-12-05 16:00, 00:00Z (UTC), sunset-45m, sunrise+10m
+        selector:
+          text:
+      duration:
+        name: Duration
+        description: hh:mm:ss ("0" = one frame per occurrence)
+        selector:
+          text:
+      rate:
+        name: Rate
+        description: Preset name, x300, or an interval like 10s
+        selector:
+          text:
+      repeat:
+        name: Repeat
+        selector:
+          select:
+            options: [none, daily]
+      days:
+        name: Days (daily jobs, optional)
+        selector:
+          select:
+            multiple: true
+            options: [mon, tue, wed, thu, fri, sat, sun]
+      output:
+        name: Output
+        selector:
+          select:
+            options: [video, frames]
+      keep_frames:
+        name: Keep frames
+        selector:
+          boolean:
+      notify_finished:
+        name: Notify when finished
+        description: Passed to your automations as `notify` on the finished event (default on).
+        selector:
+          boolean:
+      notify_failed:
+        name: Notify when it fails
+        selector:
+          boolean:
+      name:
+        name: Name
+        selector:
+          text:
+      slug:
+        name: Slug
+        description: a-z 0-9 - only. Blank = made from the name.
+        selector:
+          text:
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: __APP__/cmd/schedule
+          payload: >-
+            {{ {
+              "camera": camera | default(''), "preset": preset | default(''),
+              "start": start | default(''), "duration": duration | default(''),
+              "rate": rate | default(''), "repeat": repeat | default(''),
+              "days": days | default([]), "output": output | default(''),
+              "keep_frames": keep_frames | default(false),
+              "notify_finished": notify_finished | default(true),
+              "notify_failed": notify_failed | default(true),
+              "name": name | default(''), "slug": slug | default('')
+            } | to_json }}
+
+  __APP___cancel:
+    alias: "__APP_NAME__: stop a running job"
+    icon: mdi:stop
+    mode: queued
+    fields:
+      slug:
+        name: Slug
+        required: true
+        selector:
+          text:
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: __APP__/cmd/cancel
+          payload: "{{ {'slug': slug} | to_json }}"

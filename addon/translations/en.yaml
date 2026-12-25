@@ -1,0 +1,32 @@
+configuration:
+  cameras:
+    name: Cameras
+    description: >-
+      One entry per camera. id: permanent, part of every file name (a-z, 0-9, -). name: display name.
+      host: camera IP. username/password: a view-only camera account. Optional (leave out for Amcrest):
+      port = the camera's web/HTTP port, default 80;
+      snapshot_path, default /cgi-bin/snapshot.cgi?channel=1; auth = digest (default) or basic.
+  playback_fps:
+    name: Playback frame rate
+    description: Frames per second of finished videos. Rates like x300 are relative to this.
+  max_bitrate_mbps:
+    name: Maximum video bitrate (Mbps)
+    description: >-
+      Video bitrate cap (default 30). Short bursts above it use a 2 s buffer, so the maximum size of a
+      video is cap x (seconds + 2) / 8 MB. Higher = better detail, bigger files.
+  crf:
+    name: Video quality (CRF)
+    description: Lower is better quality and bigger files. 18-23 is typical.
+  encoder_preset:
+    name: Encoder speed preset
+    description: Faster presets use less CPU and make slightly bigger files.
+  encoder_threads:
+    name: Encoder threads per job
+    description: CPU threads each running video may use.
+  min_free_gb_start:
+    name: Minimum free space to start a job (GB)
+  min_free_gb_running:
+    name: Minimum free space while running (GB)
+    description: A running job stops cleanly, keeping its partial video, below this.
+  log_level:
+    name: Log level
