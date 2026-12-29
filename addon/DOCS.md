@@ -1,27 +1,68 @@
 # Timelapse
 
-Scheduled camera timelapses from HTTP snapshots, encoded straight to video.
+Scheduled timelapses from your network cameras.
 
-**Configuration:** add each camera's `host`, `username` and `password` (a view-only camera account is
-best). Camera `id`s are permanent because they are part of every file name. MQTT (the Mosquitto broker app)
-and your location/time zone come from Home Assistant automatically.
+## Getting started
 
-**Schedule page:** turn on *Show in sidebar* on the Info tab, then open "Timelapse" in the sidebar
-to see camera status and create, edit, enable/disable, stop or delete jobs, preview a running job,
-play or download videos, step through saved frames, and confirm clean-ups from keep rules.
+1. **Configuration** tab: add each camera's `host`, `username` and `password` (a view-only account is best). Choose
+   the `id` carefully: it's part of every file name and can't change later. MQTT, your location and your time
+   zone come from Home Assistant.
+2. **Info** tab: turn on *Start on boot*, *Watchdog* and *Show in sidebar*, then press **Start**.
+3. Open **Timelapse** in the sidebar and press **+ New job**.
 
-**Jobs** live in `jobs.yaml` in this app's config folder (`app_configs/476d776f_timelapse/`, or
-`app_configs/local_timelapse/` for a copy in `/local_apps`). Edit it directly or
-use the "New job" form entities on the *Timelapse* MQTT device. Output goes to `/media/timelapse/`
-(videos, frames, posters) and shows up in the Media panel.
+## Good to know
 
-**Fastest rate:** Amcrest IP5M-T1179EW cameras serve about one snapshot per second, so use one frame
-every 2 s (x60) or slower. This is a camera limit; see the full reference.
+- **Fastest rate:** many cameras deliver only about one snapshot per second. One frame every 2 seconds (x60) or
+  slower is reliable.
+- **Your files** are in `/media/timelapse/` and in Home Assistant's Media panel.
+- **Deleting:** nothing is deleted unless you set keep rules on a job, and those wait for your OK on the Files tab.
+- **Problems:** look at the **Log** tab first.
 
-**Events:** `timelapse_started`, `timelapse_finished`, `timelapse_failed`, `timelapse_rendered`,
-`timelapse_cleanup`. Finished/failed carry `notify` (the job's notify setting) for your automation to check.
+## Automations
 
-**Deleting files:** only through keep rules you set per job (confirmed on the Files tab) or the
-*Delete files* button on a run. Protected jobs and runs marked Keep are never deleted.
+To add one of these: Settings → Automations & scenes → **Create automation** → **Create new automation** → ⋮ →
+**Edit in YAML**, then paste it.
 
-Full reference: https://github.com/DemiVis/ha-timelapse
+**Notify your phone when a timelapse is done.** Change `notify.mobile_app_your_phone` to your phone's notify action.
+Tapping the notification opens the Timelapse page.
+
+```yaml
+alias: Timelapse done
+triggers:
+  - trigger: event
+    event_type: timelapse_finished
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.notify }}"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "Timelapse done: {{ trigger.event.data.name }}"
+      message: "{{ trigger.event.data.frames }} frames from {{ trigger.event.data.camera }}"
+      data:
+        image: "{{ trigger.event.data.poster_url or '' }}"
+        clickAction: /476d776f_timelapse
+```
+
+The condition skips jobs that have *When finished* turned off. For failed runs, use the event `timelapse_failed`;
+its `message` says what went wrong.
+
+**Start a timelapse from an automation.** This example records a storm when the weather turns; use your own
+weather entity and camera `id`.
+
+```yaml
+alias: Record a storm
+triggers:
+  - trigger: state
+    entity_id: weather.home
+    to: lightning-rainy
+actions:
+  - action: mqtt.publish
+    data:
+      topic: timelapse/cmd/schedule
+      payload: '{"camera": "front", "preset": "storm", "name": "Storm"}'
+```
+
+More events, entities and commands: https://github.com/DemiVis/ha-timelapse/blob/main/docs/automations.md
+
+Pictures and all options: https://github.com/DemiVis/ha-timelapse

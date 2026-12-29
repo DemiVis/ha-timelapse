@@ -3,10 +3,10 @@
 # Copy into automations.yaml (or recreate in the UI) when you want them.
 #
 # `notify` in the event data is each job's "notify when finished / when it fails" setting; the
-# condition skips jobs you turned it off for (events from before 0.5 have no flag: they notify).
+# condition skips jobs you turned it off for.
 # Change notify.mobile_app_your_phone to your phone's notify action.
 # clickAction opens the app's page: /476d776f_timelapse when installed from
-# https://github.com/DemiVis/ha-timelapse (HA 2026.12+), /local_timelapse when installed from /local_apps.
+# https://github.com/DemiVis/ha-timelapse (HA 2026.12+).
 # To check, open the page from the sidebar and look at the address bar.
 
 - id: timelapse_finished_notify

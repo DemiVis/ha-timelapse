@@ -1,7 +1,7 @@
 """One frame grabber per camera, shared by every job using that camera.
 
 Frames come from the camera's HTTP snapshot URL (Amcrest/Dahua:
-/cgi-bin/snapshot.cgi), one request per frame, so the Pi never decodes a
+/cgi-bin/snapshot.cgi), one request per frame, so this app never decodes a
 continuous video stream. Jobs ask for a frame for a given scheduled slot; if
 two jobs ask for the same slot, they share one request.
 """
