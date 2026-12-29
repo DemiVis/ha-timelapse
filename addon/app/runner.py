@@ -16,6 +16,7 @@ from . import naming
 from .camera import CameraGrabber, Frame
 from .jobs import Job
 from .jpeg import with_comment
+from .mp4 import is_fragmented, recording_movflags
 from .options import Options
 from .parse import VBV_BUFFER_S
 
@@ -310,8 +311,8 @@ class Run:
             "-metadata", f"title={self.job.name}",
             "-metadata", f"comment={naming.APP_NAME} {self.job.slug} {self.camera} {iso(self.occurrence)}",
             # One fragment per frame and no output buffering: the file on disk is always playable up
-            # to the newest frames (crash safety + "video so far" preview); ~100 bytes per frame.
-            "-movflags", "+frag_every_frame+empty_moov+default_base_moof", "-flush_packets", "1",
+            # to the newest frames (crash safety + "video so far" preview). See mp4.py.
+            "-movflags", await asyncio.to_thread(recording_movflags), "-flush_packets", "1",
             "-f", "mp4", str(out),
         ]
         self._proc = await asyncio.create_subprocess_exec(
@@ -400,8 +401,12 @@ class Run:
         if not parts:
             raise RunFailed("encoder_error", "No video parts were written")
         if len(parts) == 1:
-            os.replace(parts[0], final)          # rename only: no data rewritten
-            return final
+            if not await asyncio.to_thread(is_fragmented, parts[0]):
+                os.replace(parts[0], final)      # rename only: no data rewritten
+                return final
+            # The encoder never got to finish the file (power cut, crash): rewrite it once below, so
+            # that the video states its length. If that fails, the part itself is still playable.
+            log.info("[%s] finishing an interrupted video", self.key)
         listing = self.paths.partial / f"{self.base}.concat.txt"
         listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
         proc = await asyncio.create_subprocess_exec(
@@ -411,10 +416,15 @@ class Run:
         _, err = await proc.communicate()
         listing.unlink(missing_ok=True)
         if proc.returncode != 0:
+            if len(parts) == 1:
+                log.warning("[%s] kept as recorded: %s", self.key, err.decode()[-300:])
+                os.replace(parts[0], final)
+                return final
             raise RunFailed("encoder_error", "Joining parts failed: " + err.decode()[-300:])
         for p in parts:
             p.unlink(missing_ok=True)            # our own temporary part files
-        log.info("[%s] joined %d parts", self.key, len(parts))
+        if len(parts) > 1:
+            log.info("[%s] joined %d parts", self.key, len(parts))
         return final
 
     async def _salvage(self) -> dict:

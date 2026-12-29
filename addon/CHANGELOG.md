@@ -1,3 +1,13 @@
+## 0.5.3
+- Videos now play everywhere. A finished video states its full length, so browsers can start right away;
+  before, TV browsers played only the first seconds, and other browsers waited until all of it had
+  loaded. Videos made by older versions stay as they were.
+- Play uses Home Assistant's own media link, like Download.
+- Runs, the clean-up list and saved frames show a small picture.
+- Runs whose files were deleted are dimmed and marked *files deleted*, with the date.
+- The clean-up list has Play and Frames, so you can look before you delete.
+- Frames viewer: *Close* is at the top, and on phones the buttons fit on one row.
+
 ## 0.5.2
 - Download uses Home Assistant's own media link instead of going through this app's page. The browser
   now knows the file size and can resume. This is meant to fix downloads that failed over remote access
@@ -8,7 +18,6 @@
 - First release from the GitHub repository, https://github.com/DemiVis/ha-timelapse.
 - Moving from a copy in `/local_apps`: the run history can be brought along. Put the old app's
   `state.json` in the new app's config folder as `import-state.json`; it is merged at the next start.
-  Steps in the README, "Moving from a local copy".
 - A new installation starts with no jobs and one example camera.
 
 ## 0.5.0

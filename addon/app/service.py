@@ -406,6 +406,14 @@ class Service:
                 "pending": items, "pending_bytes": sum(i["bytes"] for i in items),
                 "last": self.state.data.get("cleanup_last")}
 
+    def _mark_deleted(self, run_ids: list[str]) -> None:
+        """Remember in the run history that the app deleted these runs' files."""
+        ids, now = set(run_ids), iso(datetime.now(UTC))
+        for h in self.state.data.get("history", []):
+            if h.get("run_id") in ids:
+                h["deleted_at"] = now
+        self.state.save()
+
     async def confirm_deletions(self, run_ids: list[str]) -> dict:
         """Delete runs the user confirmed. Only runs the keep rules currently select are deleted."""
         async with self.cleanup_lock:
@@ -416,6 +424,7 @@ class Service:
             for p in chosen:
                 freed += await asyncio.to_thread(delete_run, p.run, self.paths)
             if chosen:
+                self._mark_deleted([p.run.run_id for p in chosen])
                 self.retention.first_delete_confirmed = True
                 for p in chosen:
                     job = self.store.jobs.get(p.run.slug)
@@ -442,6 +451,8 @@ class Service:
                     deleted.append(p.run.run_id)
                 else:
                     waiting.append(p)
+            if deleted:
+                self._mark_deleted(deleted)
             self.invalidate_files()
         summary = {"at": iso(datetime.now(UTC)), "reason": reason, "deleted_runs": len(deleted),
                    "deleted_bytes": freed, "pending_runs": len(waiting),
@@ -497,6 +508,7 @@ class Service:
             if run_id in self.running_ids():
                 raise JobError("This run is still recording")
             freed = await asyncio.to_thread(delete_run, r, self.paths)
+            self._mark_deleted([run_id])
             self.invalidate_files()
         await self.after_change()
         return {"ok": True, "bytes": freed}

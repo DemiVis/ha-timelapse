@@ -58,6 +58,11 @@ class RunFiles:
     def bytes(self) -> int:
         return self.video_bytes + self.poster_bytes + self.frames_bytes
 
+    @property
+    def thumb(self) -> str | None:
+        """The picture that stands for this run: the video's last frame, else its newest saved frame."""
+        return f"posters/{self.poster}" if self.poster else f"frames/{self.frames[-1]}" if self.frames else None
+
     def paths(self, p: Paths) -> list[Path]:
         out = []
         if self.video:
@@ -70,7 +75,7 @@ class RunFiles:
     def brief(self) -> dict:
         return {"run_id": self.run_id, "slug": self.slug, "camera": self.camera,
                 "occurrence": self.occurrence.isoformat().replace("+00:00", "Z"),
-                "video": self.video, "frames": len(self.frames), "bytes": self.bytes}
+                "video": self.video, "frames": len(self.frames), "bytes": self.bytes, "thumb": self.thumb}
 
 
 def _scan(folder: Path, suffix: str) -> list[tuple[str, str, str, int]]:

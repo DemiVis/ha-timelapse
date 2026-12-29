@@ -56,34 +56,6 @@ If the app doesn't appear: Settings → System → Logs → choose **Supervisor*
 
 Updates show up in Home Assistant like any other app's. Settings, jobs, history and files are kept.
 
-## Moving from a local copy
-
-An app installed from `/local_apps` and the same app installed from this repository are two different
-apps to Home Assistant (`local_timelapse` and `476d776f_timelapse`). Videos, frames, entities, events
-and scripts are shared; settings, jobs and history are not. **Never run both at once.** Pick a time
-when no job is running or about to start.
-
-1. Local app → Configuration → ⋮ → *Edit in YAML*: copy everything.
-2. Install this version, paste that into its Configuration and save. **Don't start it yet.**
-3. Stop the local app and turn off its *Start on boot* and *Watchdog*. Don't uninstall it yet.
-4. In the Terminal & SSH app, copy the jobs and Keep marks, then the run history (a backup is the only
-   way to reach it):
-   ```sh
-   mkdir -p /app_configs/476d776f_timelapse
-   cp /app_configs/local_timelapse/*.yaml /app_configs/476d776f_timelapse/
-   ha backups new --name timelapse-move --filename timelapse-move.tar --app local_timelapse --location=.local
-   F=$(tar -tf /backup/timelapse-move.tar | grep local_timelapse.tar.gz)
-   tar -xOf /backup/timelapse-move.tar "$F" | tar -xzOf - data/state.json > /app_configs/476d776f_timelapse/import-state.json
-   ls -l /app_configs/476d776f_timelapse/
-   ```
-   `import-state.json` must not be 0 bytes.
-5. Start the new app. Its log says `Imported N run(s) of history`.
-6. Change `/local_timelapse` to `/476d776f_timelapse` in your notification automations.
-7. When you're happy with it, uninstall the local app and delete the backup `timelapse-move` (it contains
-   your camera passwords).
-
-To go back: stop the new app, start the local one.
-
 ---
 
 ## Reference
@@ -185,7 +157,8 @@ posters/<same as video>.jpg                         last frame (for notification
 ```
 Regex: `^(?P<slug>[a-z0-9-]+)__(?P<camera>[a-z0-9-]+)__(?P<ts>\d{8}T\d{6}Z)\.(jpg|mp4)$`
 Each saved JPEG carries a comment with the job name, slug, camera, scheduled and actual capture
-time (ms). Videos are fragmented MP4 (playable even if interrupted) with the job name as title.
+time (ms). Videos are ordinary MP4 with the job name as title; one
+that was interrupted is still playable.
 The app deletes files only as described under "Keep rules and clean-up".
 
 ### Camera limit: one snapshot per second (use 2 s or slower)

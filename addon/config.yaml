@@ -2,7 +2,7 @@
 # NOTE: `name` and `slug` are rewritten by tools/rename.py; don't rename by hand.
 name: Timelapse
 slug: timelapse
-version: "0.5.2"
+version: "0.5.3"
 description: Scheduled camera timelapses from HTTP snapshots, with low disk writes
 url: https://github.com/DemiVis/ha-timelapse
 arch:

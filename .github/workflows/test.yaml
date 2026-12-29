@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "test/**"        # try a release here first: Home Assistant offers whatever is on main
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +34,9 @@ jobs:
       - name: "Checkout repository"
         uses: "actions/checkout@v7"
       - name: "Build the app image"
-        run: "docker build addon"
+        run: "docker build --tag timelapse addon"
+      - name: "The image's ffmpeg has the hybrid MP4 mode"
+        run: "docker run --rm --entrypoint ffmpeg timelapse -hide_banner -h muxer=mp4 | grep hybrid_fragmented"
       - name: "Check the app's configuration"
         uses: "frenck/action-addon-linter@v2.21.3"
         with:
@@ -41,7 +44,7 @@ jobs:
 
   release:
     # Publishes a GitHub release when addon/config.yaml has a version that isn't released yet
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, build]
     runs-on: "ubuntu-latest"
     permissions:

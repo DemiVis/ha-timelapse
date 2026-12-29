@@ -18,6 +18,7 @@ from .jobs import JobError
 from .options import running_as_addon
 from .parse import PRESETS, ParseError, describe_rate, format_duration
 from .runner import free_gb, iso
+from .thumbs import Thumbs
 
 if TYPE_CHECKING:
     from .service import Service
@@ -49,6 +50,7 @@ def _fields(data: dict) -> dict:
 class WebUI:
     def __init__(self, svc: "Service"):
         self.svc = svc
+        self.thumbs = Thumbs()
         app = web.Application(middlewares=[only_ingress])
         app.add_routes([
             web.get("/", self.index),
@@ -61,6 +63,7 @@ class WebUI:
             web.post("/api/cameras/{cam}/retry_login", self.retry_login),
             web.post("/api/frames/{slug}/{cam}/render", self.render_set),
             web.get("/api/files/{kind}/{name}", self.file),
+            web.get("/api/thumb/{kind}/{name}", self.thumb),
             web.get("/api/runs/{key}/latest.jpg", self.latest_frame),
             web.get("/api/runs/{key}/sofar.mp4", self.video_so_far),
             web.get("/api/runs/{run_id}/frames", self.run_frames),
@@ -173,6 +176,10 @@ class WebUI:
             job = svc.store.jobs.get(h["slug"])
             h["video"] = r.video if r else None
             h["on_disk"] = r is not None
+            h["thumb"] = r.thumb if r else None
+            # it made files, and they are gone (deleted here, or outside the app)
+            h["files_deleted"] = r is None and bool(h.get("deleted_at") or h.get("video_bytes")
+                                                    or (h.get("output") == "frames" and h.get("frames")))
             h["frames_on_disk"] = len(r.frames) if r else 0
             h["bytes_on_disk"] = r.bytes if r else 0
             h["kept"] = rid in keep
@@ -184,14 +191,29 @@ class WebUI:
     # ---------------------------------------------------------------- files
     KINDS = {"videos": "video/mp4", "series": "video/mp4", "posters": "image/jpeg", "frames": "image/jpeg"}
 
+    def _path(self, kind: str, name: str) -> Path:
+        if kind not in self.KINDS or "/" in name or "\\" in name or name.startswith("."):
+            raise web.HTTPNotFound()
+        path = self.svc.paths.root / kind / name
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return path
+
+    async def thumb(self, request: web.Request) -> web.Response:
+        """A small version of a poster or saved frame, for the lists."""
+        kind = request.match_info["kind"]
+        if self.KINDS.get(kind) != "image/jpeg":
+            raise web.HTTPNotFound()
+        data = await self.thumbs.get(self._path(kind, request.match_info["name"]))
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type="image/jpeg",
+                            headers={"Cache-Control": "private, max-age=86400"})
+
     async def file(self, request: web.Request) -> web.StreamResponse:
         """Play (inline) or download (?download=1) a finished file; Range requests allow seeking."""
         kind, name = request.match_info["kind"], request.match_info["name"]
-        if kind not in self.KINDS or "/" in name or "\\" in name or name.startswith("."):
-            raise web.HTTPNotFound()
-        path = (self.svc.paths.root / kind / name)
-        if not path.is_file():
-            raise web.HTTPNotFound()
+        path = self._path(kind, name)
         disp = "attachment" if request.query.get("download") else "inline"
         return web.FileResponse(path, headers={"Content-Type": self.KINDS[kind],
                                                "Content-Disposition": f'{disp}; filename="{name}"',

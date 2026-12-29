@@ -260,3 +260,46 @@ def test_import_state_from_another_install():
         with pytest.raises(ValueError):
             merge_state(cur, bad)
     assert cur == before
+
+
+def test_deleted_runs_are_remembered(tmp_path):
+    from app.service import Service
+    from app.storage import JsonFile
+    svc = Service.__new__(Service)
+    svc.state = JsonFile(tmp_path / "state.json", {"history": [{"run_id": "a"}, {"run_id": "b"}]})
+    svc._mark_deleted(["b"])
+    saved = JsonFile(tmp_path / "state.json", {}).data["history"]
+    assert "deleted_at" not in saved[0] and saved[1]["deleted_at"].endswith("Z")
+
+
+def test_fragmented_mp4_is_recognised(tmp_path):
+    import struct
+    from app.mp4 import is_fragmented
+
+    def box(kind, n=0):
+        return struct.pack(">I4s", 8 + n, kind) + b"\0" * n
+    f = tmp_path / "v.mp4"
+    f.write_bytes(box(b"ftyp", 20) + box(b"moov", 700) + box(b"moof", 90) + box(b"mdat", 50))
+    assert is_fragmented(f)
+    # hybrid, cut off while recording: its first frames come before the first moof
+    f.write_bytes(box(b"ftyp", 20) + box(b"free") + box(b"moov", 700) + box(b"mdat", 50) + box(b"moof", 90) + box(b"mdat", 9)[:12])
+    assert is_fragmented(f)
+    f.write_bytes(box(b"ftyp", 20) + box(b"free") + box(b"mdat", 5000) + box(b"moov", 90))      # hybrid, finished
+    assert not is_fragmented(f)
+    f.write_bytes(box(b"ftyp", 20) + struct.pack(">I4sQ", 1, b"mdat", 16 + 40) + b"\0" * 40 + box(b"moov"))
+    assert not is_fragmented(f)
+    f.write_bytes(b"")
+    assert not is_fragmented(f) and not is_fragmented(tmp_path / "missing.mp4")
+
+
+def test_run_picture(tmp_path):
+    from app.retention import build_catalog
+    from app.runner import Paths
+    p = Paths(tmp_path)
+    p.ensure()
+    (p.videos / "a__front__20261228T000000Z.mp4").write_bytes(b"x")
+    (p.posters / "a__front__20261228T000000Z.jpg").write_bytes(b"x")
+    (p.frames / "b__front__20261228T000000Z.jpg").write_bytes(b"x")
+    cat = build_catalog(p, {}, [])
+    assert cat["a__front__20261228T000000Z"].thumb == "posters/a__front__20261228T000000Z.jpg"
+    assert cat["b__front__20261228T000000Z"].brief()["thumb"] == "frames/b__front__20261228T000000Z.jpg"

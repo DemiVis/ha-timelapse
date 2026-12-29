@@ -2,7 +2,8 @@
 # official multi-arch Python image, so the same file works for the HA app (aarch64) and for a
 # local Docker Desktop test (amd64). The Supervisor's BUILD_FROM build-arg is deliberately unused:
 # its default HA base image has no Python.
-FROM docker.io/library/python:3.13-alpine
+# Alpine 3.25 has ffmpeg 9; recording needs its hybrid MP4 mode (ffmpeg 7.1 or newer, see app/mp4.py).
+FROM docker.io/library/python:3.13-alpine3.25
 
 RUN apk add --no-cache ffmpeg tzdata
 

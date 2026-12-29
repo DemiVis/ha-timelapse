@@ -68,6 +68,14 @@
   .chip.failed, .chip.missed { background: var(--bad); border-color: var(--bad); color: #fff; }
   .chip.scheduled { color: var(--accent); border-color: var(--accent); }
   .chip.keep { color: var(--ok); border-color: var(--ok); }
+  .chip.gone { border-style: dashed; }
+  .row.gone .t, .row.gone .s, .row.gone .thumb { opacity: .55; }
+  .thumb { width: 60px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--input-bg); flex: none; display: block; }
+  .thumb.none { border: 1px dashed var(--line); background: none; }
+  .waiting { display: flex; align-items: center; gap: 10px; padding: 8px 0; flex-wrap: wrap; }
+  .waiting + .waiting { border-top: 1px solid var(--line); }
+  .waiting .main { flex: 1 1 200px; min-width: 0; }
+  .waiting .t { font-weight: 500; } .waiting .s { color: var(--muted); font-size: 12.5px; }
   .chip.del { color: var(--warn); border-color: var(--warn); }
   .mono { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
   .line { color: var(--muted); font-size: 13px; }
@@ -120,8 +128,12 @@
   .fileline { font-family: ui-monospace, "Roboto Mono", Consolas, monospace; font-size: 12px; word-break: break-all; }
   .viewer .dlg-body { display: block; padding-top: 0; }
   .viewer img { width: 100%; height: auto; border-radius: 8px; background: #000; display: block; min-height: 120px; touch-action: pan-y; }
-  .viewer .nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .viewer .nav .line { flex: 1; text-align: center; min-width: 140px; }
+  .viewer .dlg-head { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; }
+  .viewer .dlg-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .viewer .dlg-head button { font-size: 14px; }
+  .viewer .dlg-foot { flex-wrap: wrap; justify-content: center; }
+  .viewer .dlg-foot .line { flex: 1 0 100%; text-align: center; color: var(--text); }
+  .viewer .dlg-foot button { min-width: 52px; }
   .toast { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
            background: #323232; color: #fff; padding: 10px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s;
            pointer-events: none; max-width: 92vw; z-index: 20; }
@@ -244,30 +256,26 @@
 </dialog>
 
 <dialog id="pv" class="viewer">
-  <div class="dlg-head" id="pvTitle">Preview</div>
+  <div class="dlg-head"><span id="pvTitle">Preview</span><button data-close="pv">✕ Close</button></div>
   <div class="dlg-body">
     <img id="pvImg" alt="latest frame">
     <div class="line" id="pvInfo" style="margin-top:8px"></div>
   </div>
   <div class="dlg-foot">
     <a class="btn" id="pvVideo" target="_blank" rel="noopener">Video so far</a>
-    <button data-close="pv">Close</button>
   </div>
 </dialog>
 
 <dialog id="fv" class="viewer">
-  <div class="dlg-head" id="fvTitle">Frames</div>
+  <div class="dlg-head"><span id="fvTitle">Frames</span><button data-close="fv">✕ Close</button></div>
   <div class="dlg-body">
     <img id="fvImg" alt="frame">
   </div>
-  <div class="dlg-foot viewer">
-    <div class="nav" style="flex:1">
-      <button data-fv="first" title="First">⏮</button><button data-fv="prev" title="Previous (←)">◀</button>
-      <span class="line" id="fvInfo"></span>
-      <button data-fv="next" title="Next (→)">▶</button><button data-fv="last" title="Last">⏭</button>
-    </div>
+  <div class="dlg-foot">
+    <span class="line" id="fvInfo"></span>
+    <button data-fv="first" title="First">⏮</button><button data-fv="prev" title="Previous (←)">◀</button>
+    <button data-fv="next" title="Next (→)">▶</button><button data-fv="last" title="Last">⏭</button>
     <a class="btn" id="fvOpen" target="_blank" rel="noopener">Full size</a>
-    <button data-close="fv">Close</button>
   </div>
 </dialog>
 <div class="toast" id="toast"></div>
@@ -338,18 +346,25 @@ function isoFromStart(start) {   // one-time jobs are stored as "YYYY-MM-DD HH:M
   return m ? `${m[1]}T${m[2]}${m[3] ? "" : ":00"}Z` : null;
 }
 function camName(id) { return (S.cameras.find(c => c.id === id) || {}).name || id; }
-function row(id, summary, details) {
-  return `<div class="row${expanded.has(id) ? " open" : ""}" data-row="${esc(id)}"><div class="sum" data-toggle="${esc(id)}">${summary}<span class="chev">›</span></div>
+function row(id, summary, details, cls = "") {
+  return `<div class="row${cls ? " " + cls : ""}${expanded.has(id) ? " open" : ""}" data-row="${esc(id)}"><div class="sum" data-toggle="${esc(id)}">${summary}<span class="chev">›</span></div>
     <div class="det">${details}</div></div>`;
 }
 function armBtn(id, label, armedLabel, attrs, cls = "danger") {
   const on = armed && armed.id === id && armed.until > Date.now();
   return `<button class="${cls}${on ? " armed" : ""}" data-arm="${esc(id)}" ${attrs}>${on ? armedLabel : label}</button>`;
 }
+const mediaLinks = new Map();         // file -> Home Assistant's own link for it, see prepareLinks
+function playBtn(kind, name) {
+  const rel = `${kind}/${name}`, own = `api/files/${kind}/${encodeURIComponent(name)}`;
+  return `<a class="btn" href="${esc(mediaLinks.get(rel)?.url || own)}" data-play="${esc(rel)}" target="_blank" rel="noopener" title="Open in the browser's own player">Play</a>`;
+}
 function fileBtns(kind, name) {
-  const u = `api/files/${kind}/${encodeURIComponent(name)}`;
-  return `<a class="btn" href="${u}" target="_blank" rel="noopener" title="Open in the browser's own player">Play</a>` +
-         `<a class="btn" href="${u}?download=1" download="${esc(name)}" data-dl="${esc(kind + "/" + name)}">Download</a>`;
+  return playBtn(kind, name) +
+    `<a class="btn" href="api/files/${kind}/${encodeURIComponent(name)}?download=1" download="${esc(name)}" data-dl="${esc(kind + "/" + name)}">Download</a>`;
+}
+function thumb(rel) {
+  return rel ? `<img class="thumb" src="api/thumb/${rel.split("/").map(encodeURIComponent).join("/")}" alt="" loading="lazy">` : `<span class="thumb none"></span>`;
 }
 // Downloads come from Home Assistant itself (/media/local/..., the media browser's own links), not from
 // this app's page: HA's ingress proxy drops the file size, so downloads through it can't be checked or
@@ -365,6 +380,19 @@ async function signedMediaUrl(relPath) {
   const head = await fetch(url, { method: "HEAD" });       // e.g. media_dirs changed: "local" is another folder
   if (!head.ok) throw new Error(`HTTP ${head.status}`);
   return url;
+}
+// Play opens in a new tab, which browsers only allow for a plain link: so the links on screen are swapped
+// for Home Assistant's own as soon as they show up. Until then (or if that fails) they go through the app.
+async function prepareLinks() {
+  for (const a of document.querySelectorAll(".row.open a[data-play], .waiting a[data-play]")) {
+    const rel = a.dataset.play, known = mediaLinks.get(rel);
+    if (known && (known.busy || known.until > Date.now())) { if (known.url) a.href = known.url; continue; }
+    mediaLinks.set(rel, { busy: true });
+    let url = null;
+    try { url = await signedMediaUrl(rel); } catch (e) { /* keep the app's own link, try again later */ }
+    mediaLinks.set(rel, { url, until: Date.now() + (url ? DL_EXPIRES_S * 500 : 60000) });
+    if (url) for (const x of document.querySelectorAll("a[data-play]")) if (x.dataset.play === rel) x.href = url;
+  }
 }
 function clickLink(doc, href, name) {
   const a = doc.createElement("a");
@@ -395,6 +423,7 @@ function render() {
   badge("#b-jobs", S.running.length); badge("#b-runs", S.running.length);
   badge("#b-cameras", camBad, "bad"); badge("#b-files", waiting, "warn");
   renderJobs(); renderRuns(); renderCams(); renderFiles();
+  prepareLinks();
 }
 
 function jobWhat(j) {
@@ -463,18 +492,20 @@ function renderRuns() {
     `<div class="kv"><span>Ends</span><span>${fmt(r.ends)}</span><span>Missed</span><span>${r.missed_frames}</span></div>
      <div class="btns"><button data-pv="${esc(r.key)}">Preview</button></div>`)).join("");
   const done = S.history.map(h => {
-    const st = h.status === "failed" ? "bad" : h.status === "missed" ? "bad" : "ok";
-    const chips = (h.kept ? `<span class="chip keep">keep</span> ` : "") + (h.pending_delete ? `<span class="chip del">to delete</span> ` : "")
+    const gone = h.files_deleted;
+    const st = h.status === "failed" || h.status === "missed" ? "bad" : gone ? "off" : "ok";
+    const chips = (gone ? `<span class="chip gone">files deleted</span> ` : "") + (h.kept ? `<span class="chip keep">keep</span> ` : "") + (h.pending_delete ? `<span class="chip del">to delete</span> ` : "")
                 + (h.status !== "done" ? `<span class="chip ${h.status === "failed" || h.status === "missed" ? "failed" : ""}">${esc(h.status)}</span>` : "");
-    const what = h.video ? `${h.video_seconds ? h.video_seconds + " s video" : "video"}` : h.frames_on_disk ? `${h.frames_on_disk} frames` : h.on_disk ? "files" : "nothing on disk";
-    const summary = `<span class="dot ${st}"></span><div class="main"><div class="t">${esc(h.name)} ${chips}</div>
+    const what = h.video ? `${h.video_seconds ? h.video_seconds + " s video" : "video"}` : h.frames_on_disk ? `${h.frames_on_disk} frames` : h.on_disk ? "files"
+      : gone ? (h.video_seconds ? `was a ${h.video_seconds} s video` : "ran OK") : "nothing on disk";
+    const summary = `<span class="dot ${st}"></span>${thumb(h.thumb)}<div class="main"><div class="t">${esc(h.name)} ${chips}</div>
       <div class="s">${fmt(h.occurrence || h.at)} · ${esc(h.camera)} · ${what}</div></div>`;
     const canDelete = h.on_disk && !h.protected && !h.kept;
     const details = `<div class="kv">
         <span>Result</span><span>${esc(h.status)}${h.reason ? ": " + esc(h.reason) : ""}${h.message ? `<div class="line">${esc(h.message)}</div>` : ""}</span>
         <span>Frames</span><span>${h.frames || 0}${h.missed ? ` (${h.missed} missed)` : ""}${h.frames_on_disk ? ` · ${h.frames_on_disk} saved` : ""}</span>
         ${h.video_bytes ? `<span>Video</span><span>${h.video_seconds ? h.video_seconds + " s · " : ""}${mb(h.video_bytes)}</span>` : ""}
-        <span>On disk</span><span>${h.on_disk ? mb(h.bytes_on_disk) : "nothing (deleted or never written)"}</span>
+        <span>On disk</span><span>${h.on_disk ? mb(h.bytes_on_disk) : gone ? (h.deleted_at ? `files deleted ${fmt(h.deleted_at)}` : "files deleted") : "nothing was written"}</span>
         ${h.protected ? `<span>Protected</span><span>the job is protected; its files are never deleted</span>` : ""}
         ${h.pending_delete ? `<span>Clean-up</span><span>selected by the job's keep rules (see Files)</span>` : ""}
         <span>Run id</span><span class="mono">${esc(h.run_id || "")}</span>
@@ -484,7 +515,7 @@ function renderRuns() {
         ${h.on_disk ? `<button data-keep="${esc(h.run_id)}" data-on="${h.kept ? 0 : 1}">${h.kept ? "Remove Keep" : "Keep"}</button>` : ""}
         ${canDelete ? armBtn("delrun:" + h.run_id, "Delete files", `Really delete ${mb(h.bytes_on_disk)}?`, `data-delrun="${esc(h.run_id)}"`) : ""}
       </div>`;
-    return row("run:" + (h.run_id || h.at), summary, details);
+    return row("run:" + (h.run_id || h.at), summary, details, gone ? "gone" : "");
   }).join("");
   $("#runs").innerHTML = (running + done) || `<div class="empty">Nothing has run yet.</div>`;
 }
@@ -517,10 +548,12 @@ function renderFiles() {
   const C = S.cleanup;
   const wait = C.pending.filter(p => p.needs_confirmation), auto = C.pending.filter(p => !p.needs_confirmation);
   const last = C.last ? `<div class="line">Last clean-up ${fmt(C.last.at)}: ${C.last.deleted_runs} run(s) deleted${C.last.deleted_runs ? ` (${mb(C.last.deleted_bytes)})` : ""}, ${C.last.pending_runs} waiting.</div>` : "";
-  const item = p => `<div class="row" style="border:0"><div class="sum" style="cursor:default;min-height:40px;padding:6px 0">
-      <div class="main"><div class="t">${esc(p.name)} · ${esc(p.camera)} · ${fmt(p.occurrence)}</div>
-      <div class="s">${mb(p.bytes)}${p.video ? " · video" : ""}${p.frames ? ` · ${p.frames} frames` : ""} · ${esc(p.reasons.join(", "))}</div></div>
-      <button data-keep="${esc(p.run_id)}" data-on="1">Keep</button></div></div>`;
+  const item = p => `<div class="waiting">${thumb(p.thumb)}
+      <div class="main"><div class="t">${esc(p.name)}</div>
+      <div class="s">${fmt(p.occurrence)} · ${esc(p.camera)} · ${mb(p.bytes)}${p.frames ? ` · ${p.frames} frames` : ""} · ${esc(p.reasons.join(", "))}</div></div>
+      <div class="btns">${p.video ? playBtn("videos", p.video) : ""}
+        ${p.frames ? `<button data-frames-run="${esc(p.run_id)}" data-title="${esc(p.name + " · " + p.camera)}">Frames</button>` : ""}
+        <button data-keep="${esc(p.run_id)}" data-on="1">Keep</button></div></div>`;
   $("#cleanup").innerHTML = `
     <label class="check"><input type="checkbox" id="autoDel" ${C.auto_delete ? "checked" : ""}>
       Delete automatically once I've confirmed a job's keep rules</label>
@@ -536,7 +569,7 @@ function renderFiles() {
         <div>${auto.map(item).join("")}</div>` : ""}
     ${last}<div class="btns" style="margin-top:8px"><button data-cleanup-run>Run clean-up now</button></div>`;
   $("#sets").innerHTML = S.frame_sets.length ? S.frame_sets.map(f => {
-    const summary = `<span class="dot ${f.rendering ? "run" : "ok"}"></span><div class="main"><div class="t">${esc(f.name)} ${f.has_job ? "" : `<span class="chip">no job</span>`}</div>
+    const summary = `<span class="dot ${f.rendering ? "run" : "ok"}"></span>${thumb(`frames/${f.slug}__${f.camera}__${f.last}.jpg`)}<div class="main"><div class="t">${esc(f.name)} ${f.has_job ? "" : `<span class="chip">no job</span>`}</div>
       <div class="s">${esc(f.camera)} · ${f.frames.toLocaleString()} frames · ${fmtTs(f.first)} – ${fmtTs(f.last)}</div></div>`;
     const lr = f.last_render;
     const details = `<div class="kv"><span>Slug</span><span class="mono">${esc(f.slug)}</span>
@@ -676,7 +709,7 @@ document.addEventListener("click", async ev => {
   const tgl = ev.target.closest("[data-toggle]");
   if (tgl && !ev.target.closest("button, a")) {
     const id = tgl.dataset.toggle; expanded.has(id) ? expanded.delete(id) : expanded.add(id);
-    tgl.parentElement.classList.toggle("open"); return;
+    tgl.parentElement.classList.toggle("open"); prepareLinks(); return;
   }
   const dl = ev.target.closest("a[data-dl]");
   if (dl) { ev.preventDefault(); return download(dl); }
