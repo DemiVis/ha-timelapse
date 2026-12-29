@@ -169,7 +169,7 @@ async def take(browser) -> None:
     await p.click('[data-q="now"]')
     await p.click('[data-rate="x60"]')
     await save(p, "new-job")
-    await p.click('#form button[value="cancel"]')
+    await p.click('#form [data-close="dlg"]')
     await p.set_viewport_size({"width": 900, "height": 640})
     await p.click('[data-tab="runs"]')
     await p.click("#runs .row:has(a[data-play]) .sum")

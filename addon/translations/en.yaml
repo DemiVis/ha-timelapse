@@ -6,7 +6,8 @@ configuration:
       host: camera IP. username/password: a view-only camera account; leave both empty if the camera has no login.
       Optional (leave out for Amcrest): port = the camera's web port, default 80, or 443 with https;
       https = turn on if the camera's web page starts with https;
-      snapshot_path, default /cgi-bin/snapshot.cgi?channel=1; auth = digest (default) or basic.
+      snapshot_path = the address that gives one picture, default /cgi-bin/snapshot.cgi?channel=1 (other brands are
+      listed in the project's README); auth = auto (default), digest or basic.
   playback_fps:
     name: Playback frame rate
     description: Frames per second of finished videos. Rates like x300 are relative to this.
@@ -32,5 +33,15 @@ configuration:
   history_runs:
     name: Runs to remember
     description: How many finished runs the Runs tab lists. Older ones leave the list; their files stay.
+  mqtt_host:
+    name: MQTT broker host
+    description: Leave empty if you use the Mosquitto broker app or no MQTT. Otherwise the broker that Home Assistant's MQTT integration uses.
+  mqtt_port:
+    name: MQTT broker port
+    description: Usually 1883.
+  mqtt_username:
+    name: MQTT username
+  mqtt_password:
+    name: MQTT password
   log_level:
     name: Log level

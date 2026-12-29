@@ -44,10 +44,13 @@ class Bridge:
     @property
     def device(self) -> dict:
         return {"identifiers": [naming.DEVICE_ID], "name": naming.DISPLAY_NAME,
-                "manufacturer": "Local add-on", "model": naming.APP_NAME, "sw_version": self.version}
+                "manufacturer": "Timelapse for Home Assistant", "model": naming.APP_NAME, "sw_version": self.version}
 
-    async def run_forever(self) -> None:
+    async def run_forever(self, ask_login: Callable[[], Awaitable[tuple | None]] | None = None) -> None:
+        """Stay connected. ask_login returns the broker's present host, port, username and password: they
+        change when the broker app is installed again."""
         will = aiomqtt.Will(self.avail, "offline", retain=True)
+        last_error = None
         while True:
             try:
                 async with aiomqtt.Client(self.host, self.port, username=self.username,
@@ -61,16 +64,21 @@ class Bridge:
                     await client.subscribe(f"{DISCOVERY}/status")
                     await client.publish(self.avail, "online", retain=True)
                     self.connected.set()
+                    last_error = None
                     log.info("MQTT connected to %s:%s", self.host, self.port)
                     if self.on_rediscover:
                         await self.on_rediscover()
                     async for msg in client.messages:
                         await self._dispatch(str(msg.topic), msg.payload.decode("utf-8", "replace"))
-            except aiomqtt.MqttError as e:
+            except Exception as e:  # noqa: BLE001
                 self.connected.clear()
                 self.client = None
-                log.error("MQTT connection lost (%s); retrying in 10 s", e)
+                if str(e) != last_error:              # a broker that stays away: say it once
+                    log.error("No MQTT connection to %s:%s (%s); trying again every 10 s", self.host, self.port, e)
+                last_error = str(e)
                 await asyncio.sleep(10)
+                if ask_login and (now := await ask_login()):
+                    self.host, self.port, self.username, self.password = now
 
     async def _dispatch(self, topic: str, payload: str) -> None:
         try:

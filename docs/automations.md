@@ -27,6 +27,9 @@ All but `timelapse_cleanup` carry `slug`, `name` and `camera`. The most useful o
 | `partial_media_url` | failed | what was recorded before it failed, if anything |
 | `deleted_runs`, `pending_runs`, `needs_confirmation` | cleanup | what was deleted, and what waits for you |
 
+The picture and media links need Home Assistant's standard media folder: if you set `media_dirs` yourself, keep
+`local: /media` in it.
+
 To see everything an event carries, listen to it under Developer tools → Events.
 
 Skip jobs that have notifications turned off:
@@ -39,7 +42,7 @@ conditions:
 
 ## Entities
 
-They belong to the *Timelapse* device of the MQTT integration. For automations, these matter most:
+These need an MQTT broker. They belong to the *Timelapse* device of the MQTT integration. For automations, these matter most:
 
 | Entity | Shows |
 |---|---|
@@ -50,12 +53,12 @@ They belong to the *Timelapse* device of the MQTT integration. For automations, 
 | `sensor.timelapse_free_space` | free disk space |
 | `sensor.timelapse_<camera>_status` | `ok`, `capturing`, `unreachable`, `login_failed` or `not checked` |
 
-Every job also has a sensor, a switch to enable it, and buttons to stop it or make a video from its frames. The
+Every job also has a sensor (`running`, `scheduled`, `idle`, `disabled`, or `needs_attention` when its camera is gone), a switch to enable it, and buttons to stop it or make a video from its frames. The
 *New job* entities are a form for your own dashboard.
 
 ## Starting a timelapse from an automation
 
-Install the scripts from [`timelapse_package.yaml`](../ha/timelapse_package.yaml), then call
+This needs an MQTT broker too. Install the scripts from [`timelapse_package.yaml`](../ha/timelapse_package.yaml), then call
 `script.timelapse_schedule`. Its fields are explained in Home Assistant's script editor. For example:
 
 ```yaml

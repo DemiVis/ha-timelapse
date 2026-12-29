@@ -5,8 +5,24 @@ from __future__ import annotations
 import struct
 
 
-def looks_like_jpeg(data: bytes) -> bool:
-    return len(data) > 4 and data[:2] == b"\xff\xd8" and data.rstrip(b"\x00")[-2:] == b"\xff\xd9"
+def complete(data: bytes) -> bytes | None:
+    """The JPEG without anything a camera appends to it, or None if it isn't one or is cut off."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    i, n = 2, len(data)
+    while i + 4 <= n:                    # walk the headers: they can hold a thumbnail with its own end marker
+        if data[i] != 0xFF:              # stray bytes between headers
+            i += 1
+            continue
+        marker = data[i + 1]
+        if marker == 0xFF:               # padding
+            i += 1
+            continue
+        if marker == 0xDA:               # the picture itself starts here
+            end = data.rfind(b"\xff\xd9", i)
+            return data[:end + 2] if end > 0 else None
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    return None
 
 
 def dimensions(data: bytes) -> tuple[int, int] | None:

@@ -1,3 +1,23 @@
+## 0.7.0
+- MQTT is now optional. Without a broker you only miss the entities and starting timelapses from automations.
+  Another broker than the Mosquitto broker app can be entered (`mqtt_host`).
+- Better chances with other camera brands: Timelapse can log in the way the camera asks for (`auth: auto`), follows
+  redirects, and can put the login into the address for cameras that want it there. This was tried with simulated
+  cameras only. Cameras you already set up keep `digest`; choose `auto` if the login fails.
+- Camera problems are explained better, for example when an address is a video stream or doesn't exist.
+- Jobs whose camera was renamed or removed stay in the list as *needs attention*. Before, they disappeared.
+- One faulty job no longer affects the others. Settings files that can't be read are kept instead of
+  overwritten, and the page says so; without readable Keep marks nothing is cleaned up.
+- The New job form warns when there is little disk space, and doesn't accept a time that is already over.
+- Moving a daily job to an earlier time, or enabling it again, no longer adds a *missed* run.
+- After a restart, a running job goes on until the lower free-space limit.
+- Sunrise and sunset jobs no longer skip days in places such as Iceland.
+- The app waits when Home Assistant is slow to start, and follows changes of your home location and time zone.
+- Passwords inside camera addresses no longer show up in the debug log.
+- The page works with a keyboard and has labels for screen readers. Enter in the job form saves; before,
+  it closed the form without saving.
+- Needs Home Assistant 2026.2 or newer, the version that renamed add-ons to apps.
+
 ## 0.6.0
 - The Runs tab remembers the last 1,000 runs instead of 100 (option `history_runs`) and shows them all, 25 at a
   time. Recordings that are on disk but no longer in the history are listed too.

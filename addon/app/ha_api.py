@@ -16,11 +16,11 @@ def _headers() -> dict:
 
 
 async def mqtt_service() -> dict | None:
-    """Broker details HA hands to add-ons that declare `services: mqtt:need`."""
+    """Broker details from the Supervisor, or None if there is no broker app (for example Mosquitto)."""
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get(f"{SUPERVISOR}/services/mqtt", headers=_headers())
         if r.status_code != 200:
-            log.error("Supervisor has no MQTT service (HTTP %s). Is Mosquitto running?", r.status_code)
+            log.debug("The Supervisor has no MQTT service (HTTP %s)", r.status_code)
             return None
         return r.json().get("data")
 
@@ -29,7 +29,8 @@ async def core_config() -> dict:
     """Home Assistant's location and time zone."""
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get(f"{SUPERVISOR}/core/api/config", headers=_headers())
-        r.raise_for_status()
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
         return r.json()
 
 

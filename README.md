@@ -21,7 +21,7 @@ everything from its own page in the sidebar.
 - Still-frame series (for example one frame a day for a year), turned into a video automatically
 - Play, download and step through your recordings, on a computer or a phone
 - Keep rules per job, and nothing is deleted until you confirm it
-- Events for your own notifications, and scripts to start timelapses from automations
+- Events for your own notifications, and scripts to start timelapses from automations (with MQTT)
 - Keeps recording while Home Assistant restarts
 
 ## The Timelapse page
@@ -62,18 +62,33 @@ can step through or turn into a video.
 
 | | Tested with | Should also work with |
 |---|---|---|
-| **Home Assistant** | Home Assistant OS 2026.12 | Any installation with apps (needs the Supervisor) |
+| **Home Assistant** | Home Assistant OS 2026.12 | 2026.2 or newer, on any installation with apps (needs the Supervisor) |
 | **Hardware** | Raspberry Pi 5 | Any 64-bit ARM or x86 system (`aarch64`, `amd64`) |
-| **Cameras** | Amcrest IP5M-T1179EW-AI-V3 | Most cameras with a snapshot URL: digest, basic or no login, http or https |
+| **Cameras** | Amcrest IP5M-T1179EW-AI-V3 | Most cameras with a snapshot address (see below) |
 
 **Hardware:** making videos (with ffmpeg) is heavy work for a small computer. Less powerful ones, including
 older Raspberry Pi models, are untested and may not keep up. If yours struggles, record one camera at a
 time, use a slower rate, or set `encoder_preset` to `ultrafast`.
 
-**Cameras:** the tested cameras deliver about one snapshot per second, so 2 seconds between frames (x60) is
-the fastest reliable rate with them. Yours may differ.
+**Cameras:** the camera needs a web address that gives a single JPEG picture. **Only the Amcrest model above has
+been tested.** The other addresses are copied from the makers' own pages and haven't been tried with Timelapse;
+if you use one, [tell us how it went](https://github.com/DemiVis/ha-timelapse/issues/new/choose).
 
-You also need the **Mosquitto broker** app and the MQTT integration.
+| Camera | `snapshot_path` | Known from |
+|---|---|---|
+| Amcrest | `/cgi-bin/snapshot.cgi?channel=1` (the default) | our own tests |
+| Hikvision | `/ISAPI/Streaming/channels/1/picture` | [Hikvision](https://www.hikvision.com/content/dam/hikvision/en/support/download/how-to/ipc/How%20to%20Get%20IPC%20MJPEG%20Stream%20via%20HTTP%20Commands.pdf) |
+| Reolink | `/cgi-bin/api.cgi?cmd=Snap&channel=0&rs=timelapse&user={username}&password={password}` | [Reolink](https://support.reolink.com/articles/360007011233-How-to-Capture-Live-JPEG-Image-of-Reolink-Cameras-via-Web-Browsers/): turn on HTTP or HTTPS first; the page also lists models without snapshots |
+| Axis | `/axis-cgi/jpg/image.cgi` | [Axis](https://developer.axis.com/vapix/network-video/video-streaming/) |
+
+For another camera, look for its "snapshot URL" or "JPEG URL". Try the address in a browser first: you should see one
+still picture. Cameras with only a video stream (`rtsp://`), such as TP-Link Tapo, don't work.
+
+The tested cameras deliver about one snapshot per second, so 2 seconds between frames (x60) is the fastest
+reliable rate with them. Yours may differ.
+
+**MQTT (optional):** adds [entities](docs/automations.md#entities) and lets automations start timelapses. It needs a
+broker, such as the **Mosquitto broker** app, and Home Assistant's MQTT integration.
 
 ## Install
 
@@ -84,6 +99,8 @@ You also need the **Mosquitto broker** app and the MQTT integration.
 3. On the **Configuration** tab, fill in your cameras (see below) and save.
 4. On the **Info** tab, turn on *Start on boot*, *Watchdog* and *Show in sidebar*, then press **Start**.
 5. Open **Timelapse** in the sidebar and press **+ New job**.
+
+Only Home Assistant administrators can open the Timelapse page.
 
 Updates appear in Home Assistant like any other app's. Your settings, jobs and recordings are kept.
 
@@ -101,8 +118,8 @@ For each camera:
 | `username`, `password` | The camera's login. A view-only account is best. Leave both empty if it has none. |
 | `https` | Turn on if the camera's own web page starts with `https`. Its certificate isn't checked. |
 | `port` | The port of the camera's web page, usually 80 (or 443 with `https`). |
-| `snapshot_path` | The camera's snapshot address. The default suits Amcrest and Dahua. |
-| `auth` | `digest` (default) or `basic`. |
+| `snapshot_path` | The camera's snapshot address, see [Compatibility](#compatibility). If it contains `{username}` and `{password}`, type them exactly like that: the app fills in your login. |
+| `auth` | How to log in: `auto` (default) does what the camera asks for. `digest` or `basic` allows only that one. |
 
 For all videos:
 
@@ -118,7 +135,9 @@ For all videos:
 | `history_runs` | 1000 | How many finished runs the Runs tab remembers. |
 | `log_level` | `info` | Use `debug` when looking for a problem. |
 
-MQTT, your location and your time zone come from Home Assistant.
+Your location, your time zone and the MQTT broker come from Home Assistant. If you don't use the
+Mosquitto broker app, enter the broker that Home Assistant's MQTT integration uses as `mqtt_host`, `mqtt_port`,
+`mqtt_username` and `mqtt_password` (shown with the unused optional options).
 
 ## How it works
 
@@ -150,6 +169,8 @@ Everything is in `/media/timelapse/`, so it also shows up in Home Assistant's **
 
 File names contain the job, the camera and the start time in UTC, for example
 `hill-sunset__front__20261229T000400Z.mp4`.
+
+Backups that include Home Assistant's *Media* folder contain all your recordings and can get very large.
 
 ### Video size
 
@@ -183,6 +204,8 @@ saved frames. Low disk space only stops recording; it never deletes anything.
 - **The app restarts during a run:** it carries on and joins the parts into one video.
 - **The app was off at the start time:** the job starts late and records the rest. A single-frame job skips that day.
 - **The camera doesn't answer for 10 minutes or more:** the run fails, and the video so far is kept.
+- **A camera is removed or gets another `id`:** its jobs show *needs attention*. They keep recording on their other
+  cameras, if they have any.
 - **The camera rejects the login:** the app stops trying after two attempts, so the camera doesn't lock the
   account. Correct the login and restart the app.
 

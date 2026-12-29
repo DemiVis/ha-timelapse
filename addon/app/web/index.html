@@ -61,6 +61,7 @@
   .row.open .det { display: block; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); } .dot.run { background: var(--run); } .dot.bad { background: var(--bad); }
+  .dot.warn { background: var(--warn); }
   .dot.off { background: transparent; border: 2px solid var(--muted); }
   .chip { display: inline-block; border-radius: 999px; padding: 0 9px; font-size: 12px; line-height: 21px;
           border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
@@ -113,6 +114,8 @@
   input:focus, select:focus { outline: none; border-bottom: 2px solid var(--accent); }
   select option { background: var(--card); color: var(--text); }
   input:disabled { opacity: .55; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sum:focus-visible { outline-offset: -2px; }
   .hint { font-size: 11px; color: var(--muted); }
   .quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
   .quick button { padding: 2px 10px; min-height: 28px; font-size: 12px; }
@@ -124,6 +127,8 @@
   .group > .gt { grid-column: 1 / -1; font-size: 13px; font-weight: 500; color: var(--text); }
   .est { grid-column: 1 / -1; border-radius: 10px; padding: 10px 12px; font-size: 13px;
          background: var(--input-bg); border-left: 4px solid var(--accent); }
+  .say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .est .warn { font-weight: 500; }
   .est.err { border-left-color: var(--bad); color: var(--bad); }
   .row-name { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: 12px 16px; }
   .cell { display: flex; flex-direction: column; gap: 8px; }
@@ -158,7 +163,7 @@
   <span class="meta" id="meta"></span>
   <button class="primary" data-new>+ New job</button>
 </div>
-<nav class="tabs" id="tabs">
+<nav class="tabs" id="tabs" aria-label="Pages">
   <button data-tab="jobs">Jobs<span id="b-jobs"></span></button>
   <button data-tab="runs">Runs<span id="b-runs"></span></button>
   <button data-tab="cameras">Cameras<span id="b-cameras"></span></button>
@@ -190,7 +195,7 @@
   </section>
 </main>
 
-<dialog id="dlg">
+<dialog id="dlg" aria-labelledby="dlgTitle">
   <form method="dialog" id="form" autocomplete="off">
     <div class="dlg-head" id="dlgTitle">New job</div>
     <div class="dlg-body">
@@ -250,16 +255,16 @@
         <label class="check full" id="ackWrap"><input type="checkbox" name="series_rolling_ok">
           <span>I understand: keep rules also delete old frames, so the video made from this job's frames will only cover the frames that are kept.</span></label>
       </div>
-      <div class="est" id="est">…</div>
+      <div class="est" id="est">…</div><div class="say" id="estSay" role="status"></div>
     </div>
     <div class="dlg-foot">
-      <button value="cancel" formnovalidate>Cancel</button>
+      <button type="button" data-close="dlg">Cancel</button>
       <button class="primary" id="saveBtn" value="default">Save</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="pv" class="viewer">
+<dialog id="pv" class="viewer" aria-labelledby="pvTitle">
   <div class="dlg-head"><span id="pvTitle">Preview</span><button data-close="pv">✕ Close</button></div>
   <div class="dlg-body">
     <img id="pvImg" alt="latest frame">
@@ -270,19 +275,19 @@
   </div>
 </dialog>
 
-<dialog id="fv" class="viewer">
+<dialog id="fv" class="viewer" aria-labelledby="fvTitle">
   <div class="dlg-head"><span id="fvTitle">Frames</span><button data-close="fv">✕ Close</button></div>
   <div class="dlg-body">
     <img id="fvImg" alt="frame">
   </div>
   <div class="dlg-foot">
     <span class="line" id="fvInfo"></span>
-    <button data-fv="first" title="First">⏮</button><button data-fv="prev" title="Previous (←)">◀</button>
-    <button data-fv="next" title="Next (→)">▶</button><button data-fv="last" title="Last">⏭</button>
+    <button data-fv="first" title="First" aria-label="First">⏮</button><button data-fv="prev" title="Previous (←)" aria-label="Previous">◀</button>
+    <button data-fv="next" title="Next (→)" aria-label="Next">▶</button><button data-fv="last" title="Last" aria-label="Last">⏭</button>
     <a class="btn" id="fvOpen" target="_blank" rel="noopener">Full size</a>
   </div>
 </dialog>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
@@ -353,7 +358,7 @@ function isoFromStart(start) {   // one-time jobs are stored as "YYYY-MM-DD HH:M
 }
 function camName(id) { return (S.cameras.find(c => c.id === id) || {}).name || id; }
 function row(id, summary, details, cls = "") {
-  return `<div class="row${cls ? " " + cls : ""}${expanded.has(id) ? " open" : ""}" data-row="${esc(id)}"><div class="sum" data-toggle="${esc(id)}">${summary}<span class="chev">›</span></div>
+  return `<div class="row${cls ? " " + cls : ""}${expanded.has(id) ? " open" : ""}" data-row="${esc(id)}"><div class="sum" data-toggle="${esc(id)}" role="button" tabindex="0" aria-expanded="${expanded.has(id)}">${summary}<span class="chev" aria-hidden="true">›</span></div>
     <div class="det">${details}</div></div>`;
 }
 function armBtn(id, label, armedLabel, attrs, cls = "danger") {
@@ -419,11 +424,33 @@ async function download(link) {
 function badge(id, n, cls = "") { $(id).innerHTML = n ? `<span class="badge ${cls}">${n}</span>` : ""; }
 
 // ------------------------------------------------------------ rendering
+// A refresh that changes a list rebuilds it; keep the keyboard on the same button.
+let redraw = true, left = null;      // left: where the focus was before a button was disabled
+function setHtml(id, html) {         // leave a list alone when nothing changed: screen readers would start over
+  const el = $(id);
+  if (redraw || el._html !== html) { el.innerHTML = html; el._html = html; }
+}
+const FOCUSABLE = "button, a[href], input, select, [tabindex]";
+const sign = el => el.id || [...el.attributes].filter(a => a.name.startsWith("data-") && a.name !== "data-on").map(a => a.name + "=" + a.value).join("|").replace(/=(en|dis)able\b/, "=able");
+function place(el) {
+  const list = el?.closest("#jobs, #runs, #cams, #sets, #cleanup");
+  return list && { list: list.id, row: el.closest("[data-row]")?.dataset.row, sign: sign(el) };
+}
+function backTo(p) {
+  const list = document.getElementById(p.list), row = p.row && [...list.querySelectorAll("[data-row]")].find(x => x.dataset.row === p.row);
+  const all = [...(row || list).querySelectorAll(FOCUSABLE)];
+  (all.find(x => sign(x) === p.sign && !x.disabled) || (row || !p.row ? all[0] : null))?.focus({ preventScroll: true });
+}
 function render() {
+  const was = place(document.activeElement) || (document.activeElement === document.body ? left : null);
+  draw(); redraw = false; left = null;
+  if (was && document.activeElement === document.body) backTo(was);
+}
+function draw() {
   const meta = `${S.free_gb} GB free · ${S.time_zone}`;
   $("#meta").textContent = meta; $("#meta2").textContent = meta;
-  $("#banners").innerHTML = S.file_errors.length
-    ? `<div class="banner"><b>jobs.yaml has problems</b> (those entries are kept but ignored):<br>${S.file_errors.map(esc).join("<br>")}</div>` : "";
+  setHtml("#banners", (S.file_errors.length ? `<div class="banner"><b>jobs.yaml has problems:</b><br>${S.file_errors.map(esc).join("<br>")}</div>` : "")
+    + S.problems.map(p => `<div class="banner">${esc(p)}</div>`).join(""));
   const camBad = S.cameras.filter(c => c.status === "login_failed" || c.status === "unreachable").length;
   const waiting = S.cleanup.pending.filter(p => p.needs_confirmation).length;
   badge("#b-jobs", S.running.length); badge("#b-runs", S.running.length);
@@ -446,17 +473,20 @@ function keepText(j) {
 }
 
 function renderJobs() {
-  $("#jobs").innerHTML = S.jobs.length ? S.jobs.map(j => {
+  setHtml("#jobs", S.jobs.length ? S.jobs.map(j => {
     const sched = j.repeat === "daily" ? `Daily${j.days.length ? " (" + j.days.join(", ") + ")" : ""} at ${esc(j.start)}`
                                        : `Once at ${fmt(isoFromStart(j.start))}`;
-    const dot = j.status === "running" ? "run" : j.status === "disabled" ? "off" : (j.last && j.last.status === "failed") ? "bad" : "ok";
+    const dot = j.missing_cameras.length && j.status !== "needs_attention" && !j.runs.length ? "warn" : j.status === "running" ? "run" : j.status === "disabled" ? "off" : j.status === "needs_attention" || (j.last && j.last.status === "failed") ? "bad" : "ok";
+    const lost = j.missing_cameras, gone = lost.length ? `<div class="banner" style="margin:4px 0 10px">${lost.map(c => `<b>${esc(c)}</b>`).join(" and ")} ${lost.length > 1 ? "aren't" : "isn't"} in the app's configuration any more.
+      ${lost.length === j.cameras.length ? "This job doesn't run until you press Edit and choose another camera." : "The job goes on with its other cameras. Press Edit and Save to remove it from the job."}</div>` : "";
     let sub;
     if (j.runs.length) {
       const r = j.runs[0];
       sub = `Running · ${r.frames}/${r.frames_planned} frames · ends ${fmt(r.ends, false)}`;
-    } else sub = j.status === "disabled" ? "Disabled" : j.next_start ? `Next ${fmt(j.next_start)}` : "Not scheduled";
+    } else sub = j.status === "needs_attention" ? "camera not found" : j.status === "disabled" ? "Disabled" : j.next_start ? `Next ${fmt(j.next_start)}`
+      : j.sun ? (S.has_location ? `No ${j.sun} here in the next days` : "Needs your home location in Home Assistant") : "Not scheduled";
     const summary = `<span class="dot ${dot}"></span><div class="main"><div class="t">${esc(j.name)}</div>
-      <div class="s">${j.cameras.map(esc).join(" + ")} · ${sub}</div></div>`;
+      <div class="s">${lost.length ? `<span class="chip del">needs attention</span> ` : ""}${j.cameras.map(esc).join(" + ")} · ${sub}</div></div>`;
     const runs = j.runs.map(r => {
       const pct = 100 * (r.frames + r.missed_frames) / Math.max(1, r.frames_planned);
       return `<div class="line">${esc(r.camera)}: ${r.frames}/${r.frames_planned} frames${r.missed_frames ? ` · ${r.missed_frames} missed` : ""} · ends ${fmt(r.ends, false)}</div>
@@ -470,7 +500,7 @@ function renderJobs() {
     }
     const notify = j.notify_finished && j.notify_failed ? "finished and failed" : j.notify_finished ? "finished only"
                  : j.notify_failed ? "failed only" : "off";
-    const details = `${runs}<div class="kv">
+    const details = `${gone}${runs}<div class="kv">
         <span>Slug</span><span class="mono">${esc(j.slug)}</span>
         <span>When</span><span>${sched}${j.next_start ? " · next " + fmt(j.next_start) : ""}</span>
         <span>What</span><span>${jobWhat(j)}</span>
@@ -489,11 +519,11 @@ function renderJobs() {
         ${armBtn("deljob:" + j.slug, "Delete job", "Really delete the job?", `data-deljob="${esc(j.slug)}"`)}
       </div><div class="hint" style="margin-top:6px">Deleting a job keeps the files it already made.</div>`;
     return row("job:" + j.slug, summary, details);
-  }).join("") : `<div class="empty">No jobs yet. Press “+ New job”.</div>`;
+  }).join("") : `<div class="empty">No jobs yet. Press “+ New job”.</div>`);
 }
 
 function renderRuns() {
-  if (!R) { $("#runs").innerHTML = `<div class="empty">Loading…</div>`; return; }
+  if (!R) { setHtml("#runs", `<div class="empty">Loading…</div>`); return; }
   const opts = `<option value="">All jobs</option>` + R.jobs.map(j => `<option value="${esc(j.slug)}">${esc(j.name)} (${j.runs})</option>`).join("")
     + (runsJob && !R.jobs.some(j => j.slug === runsJob) ? `<option value="${esc(runsJob)}">${esc((S.jobs.find(j => j.slug === runsJob) || {}).name || runsJob)} (0)</option>` : "");
   const sel = $("#runsJob");
@@ -533,11 +563,11 @@ function renderRuns() {
       </div>`;
     return row("run:" + (h.run_id || h.at), summary, details, gone ? "gone" : "");
   }).join("");
-  $("#runs").innerHTML = (running + done) || `<div class="empty">${runsJob ? "No runs of this job." : "Nothing has run yet."}</div>`;
+  setHtml("#runs", (running + done) || `<div class="empty">${runsJob ? "No runs of this job." : "Nothing has run yet."}</div>`);
 }
 
 function renderCams() {
-  $("#cams").innerHTML = S.cameras.map(c => {
+  setHtml("#cams", S.cameras.map(c => {
     const bad = c.status === "login_failed" || c.status === "unreachable";
     const cls = bad ? "bad" : c.status === "capturing" ? "run" : c.status === "ok" ? "ok" : "";
     const failNewer = c.last_fail && (!c.last_ok || c.last_fail > c.last_ok);
@@ -555,7 +585,7 @@ function renderCams() {
         <span>Startup check</span><span>${esc(c.check)}</span>
       </div>${c.login_failed ? `<button data-retry="${esc(c.id)}">Retry camera login</button>` : ""}`;
     return row("cam:" + c.id, summary, details);
-  }).join("");
+  }).join(""));
 }
 
 function renderFiles() {
@@ -570,7 +600,7 @@ function renderFiles() {
       <div class="btns">${p.video ? playBtn("videos", p.video) : ""}
         ${p.frames ? `<button data-frames-run="${esc(p.run_id)}" data-title="${esc(p.name + " · " + p.camera)}">Frames</button>` : ""}
         <button data-keep="${esc(p.run_id)}" data-on="1">Keep</button></div></div>`;
-  $("#cleanup").innerHTML = `
+  setHtml("#cleanup", `
     <label class="check"><input type="checkbox" id="autoDel" ${C.auto_delete ? "checked" : ""}>
       Delete automatically once I've confirmed a job's keep rules</label>
     <div class="hint" style="margin:2px 0 10px 24px">Off: every clean-up waits here for you. On: after the first confirmation, a job's confirmed
@@ -583,8 +613,8 @@ function renderFiles() {
       : `<div class="line">Nothing waiting for confirmation.</div>`}
     ${auto.length ? `<div class="line" style="margin-top:8px">${auto.length} run(s) (${mb(auto.reduce((a, p) => a + p.bytes, 0))}) will be deleted at the next automatic clean-up.</div>
         <div>${auto.map(item).join("")}</div>` : ""}
-    ${last}<div class="btns" style="margin-top:8px"><button data-cleanup-run>Run clean-up now</button></div>`;
-  $("#sets").innerHTML = S.frame_sets.length ? S.frame_sets.map(f => {
+    ${last}<div class="btns" style="margin-top:8px"><button data-cleanup-run>Run clean-up now</button></div>`);
+  setHtml("#sets", S.frame_sets.length ? S.frame_sets.map(f => {
     const summary = `<span class="dot ${f.rendering ? "run" : "ok"}"></span>${thumb(`frames/${f.slug}__${f.camera}__${f.last}.jpg`)}<div class="main"><div class="t">${esc(f.name)} ${f.has_job ? "" : `<span class="chip">no job</span>`}</div>
       <div class="s">${esc(f.camera)} · ${f.frames.toLocaleString()} frames · ${fmtTs(f.first)} – ${fmtTs(f.last)}</div></div>`;
     const lr = f.last_render;
@@ -596,13 +626,13 @@ function renderFiles() {
         ${lr && !f.rendering ? fileBtns("series", `${f.slug}__${f.camera}__series.mp4`) : ""}
         <button data-render-set="${esc(f.slug)}" data-cam="${esc(f.camera)}" ${f.rendering ? "disabled" : ""}>Make video</button></div>`;
     return row("set:" + f.slug + "__" + f.camera, summary, details);
-  }).join("") : `<div class="empty">No saved frames yet. Frames-only jobs and jobs with “keep every frame” save them.</div>`;
+  }).join("") : `<div class="empty">No saved frames yet. Frames-only jobs and jobs with “keep every frame” save them.</div>`);
 }
 
 // ------------------------------------------------------------ tabs + refresh
 function showTab(t) {
   tab = t;
-  for (const b of $("#tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === t);
+  for (const b of $("#tabs").querySelectorAll("button")) { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-current", b.dataset.tab === t ? "page" : "false"); }
   for (const s of document.querySelectorAll("main > section")) s.classList.toggle("hidden", s.id !== "t-" + t);
   try { localStorage.setItem("tl_tab", t); } catch (e) {}
 }
@@ -614,7 +644,9 @@ async function loadRuns() {
 }
 async function showRuns(job, limit = PAGE) {
   runsJob = job; runsLimit = limit;
+  const before = $("#runs").querySelectorAll(".sum").length, more = document.activeElement === $("#runsMore");
   R = await loadRuns(); render();
+  if (more && $("#runsMore").classList.contains("hidden")) $("#runs").querySelectorAll(".sum")[before]?.focus();   // "Show more" is gone
 }
 async function refresh() {
   applyHaTheme();
@@ -722,15 +754,20 @@ function syncForm() {
   $("#ackWrap").classList.toggle("hidden", !(rules && frames));
 }
 function scheduleEstimate() { clearTimeout(estTimer); estTimer = setTimeout(estimate, 250); }
+let sayTimer = null;
+function say(text) {                   // for screen readers: only problems, and not on every key
+  clearTimeout(sayTimer); sayTimer = setTimeout(() => { if ($("#estSay").textContent !== text) $("#estSay").textContent = text; }, 1500);
+}
 async function estimate() {
   const e = await api("api/estimate", { method: "POST", body: JSON.stringify({ ...formData(), edit_slug: editing }) });
   const box = $("#est");
+  say([e.valid ? e.name_error : e.error || e.summary, ...(e.warnings || [])].filter(Boolean).join(". "));
   if (!e.valid) { box.className = "est err"; box.textContent = e.error || e.summary; $("#saveBtn").disabled = true; return; }
   box.className = "est"; $("#saveBtn").disabled = !!e.name_error;
   box.innerHTML = `<b>${esc(e.summary)}</b><br>Starts ${esc(e.starts)} · ${esc(e.rate)} · ${esc(e.duration)}<br>` +
     (e.file_name ? `File: <span class="fileline">${esc(e.file_name)}</span>${esc(e.file_more || "")}<br>` : "") +
     (e.frames_name ? `Frames: <span class="fileline">${esc(e.frames_name)}</span>${e.frames_files > 1 ? ` + ${(e.frames_files - 1).toLocaleString()} more, one per frame time` : ""}${esc(e.frames_more || "")}<br>` : "") +
-    (e.name_error ? `<span style="color:var(--bad)">${esc(e.name_error)}</span><br>` : "") + `<span class="hint">${e.free_space_gb} GB free</span>`;
+    (e.name_error ? `<span style="color:var(--bad)">${esc(e.name_error)}</span><br>` : "") + (e.warnings || []).map(w => `<span class="warn">⚠ ${esc(w)}</span><br>`).join("") + `<span class="hint">${e.free_space_gb} GB free</span>`;
 }
 
 // ------------------------------------------------------------ events
@@ -738,11 +775,13 @@ document.addEventListener("click", async ev => {
   const tgl = ev.target.closest("[data-toggle]");
   if (tgl && !ev.target.closest("button, a")) {
     const id = tgl.dataset.toggle; expanded.has(id) ? expanded.delete(id) : expanded.add(id);
-    tgl.parentElement.classList.toggle("open"); prepareLinks(); return;
+    tgl.parentElement.classList.toggle("open"); tgl.setAttribute("aria-expanded", expanded.has(id)); prepareLinks(); return;
   }
   const dl = ev.target.closest("a[data-dl]");
   if (dl) { ev.preventDefault(); return download(dl); }
   const b = ev.target.closest("button"); if (!b) return;
+  redraw = true;                       // a button may be disabled below; the next refresh makes it new
+  left = place(b);
   if (b.dataset.tab) { showTab(b.dataset.tab); return b.dataset.tab === "runs" ? refresh() : undefined; }
   if (b.id === "runsMore") return showRuns(runsJob, runsLimit + PAGE);
   if (b.dataset.runsOf) { showTab("runs"); return showRuns(b.dataset.runsOf); }
@@ -784,17 +823,20 @@ document.addEventListener("click", async ev => {
   if (b.dataset.act) { b.disabled = true; const r = await api(`api/jobs/${b.dataset.slug}/${b.dataset.act}`, { method: "POST" });
                        toast(r.ok ? (b.dataset.act === "render" ? "Making the video" : "Done") : r.error); return refresh(); }
 });
+document.addEventListener("keydown", ev => {
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches?.("[data-toggle]")) { ev.preventDefault(); ev.target.click(); }
+});
 document.addEventListener("change", async ev => {
+  redraw = true;
   if (ev.target.id === "runsJob") return showRuns(ev.target.value);
   if (ev.target.id === "autoDel") {
     const r = await api("api/cleanup/settings", { method: "POST", body: JSON.stringify({ auto_delete: ev.target.checked }) });
-    toast(ev.target.checked ? "Confirmed keep rules will now delete by themselves" : "Every clean-up now waits for your OK"); refresh();
+    toast(!r.ok ? r.error : ev.target.checked ? "Confirmed keep rules will now delete by themselves" : "Every clean-up now waits for your OK"); refresh();
   }
 });
 $("#form").addEventListener("input", () => { syncForm(); scheduleEstimate(); });
 $("#form").addEventListener("change", () => { syncForm(); scheduleEstimate(); });
 $("#form").addEventListener("submit", async ev => {
-  if (ev.submitter?.value === "cancel") return;
   ev.preventDefault();
   const body = JSON.stringify(formData());
   const r = editing ? await api(`api/jobs/${editing}`, { method: "PUT", body })

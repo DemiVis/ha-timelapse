@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, time
 
 MIN_INTERVAL_S = 1.0
 # The encoder may run above max_bitrate_mbps for short bursts, using a buffer this many

@@ -30,6 +30,7 @@ import yaml
 
 from .jobs import Job
 from .runner import Paths
+from .storage import why_unreadable
 
 log = logging.getLogger(__name__)
 UTC = timezone.utc
@@ -237,23 +238,31 @@ class Settings:
         self.first_delete_confirmed = False
         self.confirmed_rules: dict[str, str] = {}
         self.keep: set[str] = set()
+        self.error: str | None = None      # set while the file can't be read: then nothing is selected for deletion
         self.load()
 
     def load(self) -> None:
         try:
             d = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+            confirmed = {str(k): str(v) for k, v in (d.get("confirmed_rules") or {}).items()}
+            keep = d.get("keep") or []
+            if not isinstance(keep, list):
+                raise ValueError("keep must be a list")
         except FileNotFoundError:
             return
-        except (OSError, yaml.YAMLError) as e:
-            log.error("Can't read %s: %s (nothing will be deleted automatically)", self.path.name, e)
-            self.auto_delete = False
+        except (OSError, ValueError, AttributeError, yaml.YAMLError) as e:
+            self.error = (f"{self.path.name} can't be read, so Keep marks and clean-up settings are missing and nothing "
+                          f"is cleaned up. Correct or delete the file, then restart the app. ({why_unreadable(e)})")
+            log.error(self.error)
             return
         self.auto_delete = bool(d.get("auto_delete", False))
         self.first_delete_confirmed = bool(d.get("first_delete_confirmed", False))
-        self.confirmed_rules = {str(k): str(v) for k, v in (d.get("confirmed_rules") or {}).items()}
-        self.keep = {str(x) for x in (d.get("keep") or [])}
+        self.confirmed_rules = confirmed
+        self.keep = {str(x) for x in keep}
 
     def save(self) -> None:
+        if self.error:
+            raise OSError(self.error)          # never replace marks that couldn't be read
         body = yaml.safe_dump({"auto_delete": self.auto_delete,
                                "first_delete_confirmed": self.first_delete_confirmed,
                                "confirmed_rules": self.confirmed_rules,

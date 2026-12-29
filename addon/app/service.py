@@ -26,6 +26,7 @@ from .storage import JsonFile
 log = logging.getLogger(__name__)
 UTC = timezone.utc
 VERSION = os.environ.get("APP_VERSION", "dev")
+SAME_SUN_EVENT_S = 600              # a corrected home location moves sun times a little: still the same run
 DEFAULT_FRAME_BYTES = 280_000.0     # until measured; IP5M-T1179EW at 3072x2048 measured 274-288 kB
 
 FORM_DEFAULTS = {"camera": "", "start": "now", "duration": "01:00:00",
@@ -67,6 +68,7 @@ class Service:
             self.history.save()
             del self.state.data["history"]
             self.state.save()
+        self.home = JsonFile(opts.data_dir / "home.json", {})      # last known time zone and location
         self.stats = JsonFile(opts.data_dir / "stats.json", {"avg_frame_bytes": {}})
         self.stats.data.setdefault("video_bps", {})
         self.form = JsonFile(opts.data_dir / "form.json", dict(FORM_DEFAULTS))
@@ -86,6 +88,8 @@ class Service:
         self.bridge: Bridge | None = None
         self._published_jobs: set[str] = set()
         self._warned: set[str] = set()
+        self._problems: dict[str, float] = {}
+        self._last_reload_check = datetime.min.replace(tzinfo=UTC)
         self.last_submit = ""
         self.render_lock = asyncio.Semaphore(1)     # one render at a time (CPU)
         self.rendering: set[str] = set()
@@ -97,34 +101,94 @@ class Service:
     # ---------------------------------------------------------------- setup
     async def start(self) -> None:
         self.paths.ensure()
-        if running_as_addon():
-            cfg = await ha_api.core_config()
-            tz, lat, lon = cfg["time_zone"], cfg.get("latitude"), cfg.get("longitude")
-            m = await ha_api.mqtt_service()
-            if not m:
-                raise SystemExit("MQTT is required: install and start the Mosquitto broker add-on")
-            mqtt = (m["host"], int(m["port"]), m.get("username"), m.get("password"))
-        else:
-            if not self.opts.mqtt:
-                raise SystemExit("Standalone mode needs an `mqtt:` block in the options file")
-            loc = self.opts.location
-            tz, lat, lon = (loc.time_zone, loc.latitude, loc.longitude) if loc else ("UTC", None, None)
-            mq = self.opts.mqtt
-            mqtt = (mq.host, mq.port, mq.username, mq.password)
-        if lat is None:
+        self.clock = Clock(*await self._home())
+        if self.clock.observer is None:
             log.warning("No location set: sunrise/sunset jobs will not run")
-        self.clock = Clock(tz, lat, lon)
-        log.info("Time zone %s, location %s", tz, "set" if lat is not None else "missing")
+        log.info("Time zone %s, location %s", self.clock.tz, "missing" if self.clock.observer is None else "set")
         self.store = JobStore(self.opts.config_dir / "jobs.yaml", [c.id for c in self.opts.cameras],
                               self.opts.playback_fps, clock=self.clock)
         log.info("Loaded %d job(s) from %s", len(self.store.jobs), self.store.path)
         self._migrate_state()
+        await self._make_bridge()
+
+    async def _home(self) -> tuple[str, float | None, float | None]:
+        """Time zone and location: from Home Assistant, or the last known ones while it isn't answering."""
+        if not running_as_addon():
+            loc = self.opts.location
+            return (loc.time_zone, loc.latitude, loc.longitude) if loc else ("UTC", None, None)
+        wait = 5
+        while True:
+            try:
+                return await self._ask_home()
+            except Exception as e:  # noqa: BLE001  (not started yet, restarting, an incomplete answer)
+                if home := self.home.data.get("time_zone"):
+                    log.warning("Home Assistant doesn't answer yet (%s: %s); using the last known time zone and "
+                                "location", type(e).__name__, e)
+                    return home, self.home.data.get("latitude"), self.home.data.get("longitude")
+                log.warning("Waiting for Home Assistant (%s: %s); trying again in %d s", type(e).__name__, e, wait)
+            await asyncio.sleep(wait)
+            wait = min(60, wait * 2)
+
+    async def _ask_home(self) -> tuple[str, float | None, float | None]:
+        cfg = await ha_api.core_config()
+        home = (cfg["time_zone"], cfg.get("latitude"), cfg.get("longitude"))
+        Clock(*home)                                   # raises if the time zone is unknown here
+        new = dict(zip(("time_zone", "latitude", "longitude"), home))
+        if new != self.home.data:
+            self.home.data = new
+            self.home.save()
+        return home
+
+    async def _home_loop(self) -> None:
+        """Follow changes of the home location and time zone."""
+        while running_as_addon():
+            try:
+                now = (str(self.clock.tz), getattr(self.clock.observer, "latitude", None),
+                       getattr(self.clock.observer, "longitude", None))
+                if (home := await self._ask_home()) != now:
+                    self.clock.set(*home)
+                    log.info("Time zone or location changed in Home Assistant: now %s", home[0])
+                await asyncio.sleep(3600)
+            except Exception as e:  # noqa: BLE001
+                log.debug("Can't ask Home Assistant for its location: %s", e)
+                await asyncio.sleep(60)
+
+    async def _make_bridge(self) -> bool:
+        """Set up MQTT if there is a broker. Without one everything works but the MQTT entities and commands."""
+        mq = self.opts.mqtt
+        if mq:
+            mqtt = (mq.host, mq.port, mq.username, mq.password)
+        elif running_as_addon():
+            mqtt = await self._ask_mqtt()
+            if not mqtt:
+                return False
+        else:
+            return False
         self.bridge = Bridge(*mqtt, version=VERSION, registry=JsonFile(self.opts.data_dir / "discovery.json", {}))
         self.bridge.on_form = self.handle_form
         self.bridge.on_cmd = self.handle_cmd
         self.bridge.on_job = self.handle_job_cmd
         self.bridge.on_camera = self.handle_camera_cmd
         self.bridge.on_rediscover = self.publish_all_discovery
+        return True
+
+    async def _mqtt_loop(self) -> None:
+        if self.bridge is None:
+            log.info("No MQTT broker found: running without the Timelapse entities and MQTT commands. "
+                     "Jobs, the Timelapse page and events work without it")
+        while self.bridge is None:
+            await asyncio.sleep(60)
+            await self._make_bridge()
+        await self.bridge.run_forever(None if self.opts.mqtt else self._ask_mqtt)
+
+    async def _ask_mqtt(self) -> tuple | None:
+        """Host, port, username and password of Home Assistant's broker app, if there is one now."""
+        try:
+            m = await ha_api.mqtt_service()
+        except Exception as e:  # noqa: BLE001
+            log.debug("Can't ask the Supervisor for the MQTT broker: %s", e)
+            return None
+        return (m["host"], int(m["port"]), m.get("username"), m.get("password")) if m else None
 
     def _migrate_state(self) -> None:
         """0.4 kept per-job scheduler state under the slug; 0.5 keys it per job + camera."""
@@ -151,7 +215,8 @@ class Service:
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, stop.set)
-        self._spawn(self.bridge.run_forever())
+        self._spawn(self._mqtt_loop())
+        self._spawn(self._home_loop())
         from .web import WebUI
         self.web = WebUI(self)
         await self.web.start()
@@ -183,14 +248,11 @@ class Service:
         if g.auth_failed:
             g.check = "login rejected"
             log.error("Camera %s: LOGIN REJECTED. Jobs on this camera will fail until it is fixed.", cam_id)
-            msg = (f"**{name}** ({g.opt.host}) rejected the username/password, so {naming.APP_NAME} stopped "
-                   f"using it to avoid locking the camera account. Fix the login in the app's Configuration "
-                   f"tab (this restarts the app), or press \"{name} retry camera login\".")
+            msg = f"**{name}**: {g.auth_failed}."
         else:
             g.check = f"unreachable: {g.stats.last_error}"
             log.error("Camera %s not reachable: %s", cam_id, g.stats.last_error)
-            msg = (f"**{name}** ({g.opt.host}:{g.opt.port}) did not answer: {g.stats.last_error}. "
-                   f"Jobs will keep retrying it.")
+            msg = f"**{name}**: {g.stats.last_error}. Jobs will keep trying it."
         if running_as_addon():
             await ha_api.notify(nid, f"{naming.APP_NAME}: camera {cam_id} problem", msg)
 
@@ -342,6 +404,8 @@ class Service:
         return {f"{r.key}__{ts(r.occurrence)}" for r in self.runs.values()}
 
     def pending_deletions(self) -> dict[str, Pending]:
+        if self.retention.error:            # Keep marks unknown
+            return {}
         return would_delete(self.store.jobs, self.catalog(), self.retention.keep, self.running_ids(),
                             datetime.now(UTC))
 
@@ -433,7 +497,12 @@ class Service:
         if any(j.has_retention for j in self.store.jobs.values()):
             self._spawn(self.run_cleanup("daily"))
 
+    def _need_keep_marks(self) -> None:
+        if self.retention.error:
+            raise JobError(self.retention.error)
+
     def set_keep(self, run_id: str, keep: bool) -> None:
+        self._need_keep_marks()
         if keep:
             self.retention.keep.add(run_id)
         else:
@@ -441,12 +510,14 @@ class Service:
         self.retention.save()
 
     def set_auto_delete(self, on: bool) -> None:
+        self._need_keep_marks()
         self.retention.auto_delete = bool(on)
         self.retention.save()
         log.info("Automatic clean-up %s", "on" if on else "off (every deletion waits for confirmation)")
 
     async def delete_run_now(self, run_id: str) -> dict:
         """The Delete button on one run (the page asks first)."""
+        self._need_keep_marks()
         async with self.cleanup_lock:
             self._catalog = None
             r = self.catalog().get(run_id)
@@ -482,28 +553,76 @@ class Service:
     def _spawn(self, coro) -> asyncio.Task:
         t = asyncio.create_task(coro)
         self.tasks.add(t)
-        t.add_done_callback(self.tasks.discard)
+        t.add_done_callback(self._task_done)
         return t
+
+    def _task_done(self, t: asyncio.Task) -> None:
+        self.tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            log.error("Something went wrong in the background", exc_info=t.exception())
 
     # ------------------------------------------------------------ scheduler
     async def _scheduler_loop(self) -> None:
-        last_reload_check = datetime.min.replace(tzinfo=UTC)
         while True:
             now = datetime.now(UTC)
-            if (now - last_reload_check).total_seconds() >= 5:
-                last_reload_check = now
-                if self.store.changed_on_disk() and self.store.load():
-                    log.info("jobs.yaml changed: %d job(s)", len(self.store.jobs))
-                    await self.publish_jobs()
-            for job in list(self.store.jobs.values()):
-                if job.enabled:
-                    for cam in job.cameras:
-                        self._consider(job, cam, now)
-            if now.second == 0 or not hasattr(self, "_renders_checked"):
-                self._renders_checked = True
-                self._check_renders(now)
-                self._check_cleanup(now)
+            try:
+                await self._scheduler_pass(now)
+            except Exception as e:  # noqa: BLE001  (one problem must not stop all later jobs)
+                self._log_problem("scheduler", "Problem in the scheduler", e)
             await asyncio.sleep(1.0 - (datetime.now(UTC).microsecond / 1e6) + 0.01)
+
+    async def _scheduler_pass(self, now: datetime) -> None:
+        if (now - self._last_reload_check).total_seconds() >= 5:
+            self._last_reload_check = now
+            if self.store.changed_on_disk() and self.store.load():
+                log.info("jobs.yaml changed: %d job(s)", len(self.store.jobs))
+                await self.publish_jobs()
+        self._note_schedules(now)
+        for job in list(self.store.jobs.values()):
+            if job.enabled:
+                for cam in job.usable_cameras:
+                    try:
+                        self._consider(job, cam, now)
+                    except Exception as e:  # noqa: BLE001
+                        self._log_problem(rk(job.slug, cam), f"[{rk(job.slug, cam)}] can't be scheduled", e)
+        if now.second == 0 or not hasattr(self, "_renders_checked"):
+            self._renders_checked = True
+            self._check_renders(now)
+            self._check_cleanup(now)
+
+    def _log_problem(self, key: str, text: str, e: Exception) -> None:
+        """Log a problem that may come back every second at most once an hour."""
+        k, now = f"{key}:{type(e).__name__}", time.monotonic()
+        if now - self._problems.get(k, -3600) >= 3600:
+            self._problems[k] = now
+            log.error(text, exc_info=e)
+
+    def _note_schedules(self, now: datetime) -> None:
+        """Remember since when each job has its present times, so that times from before aren't "missed"."""
+        if self.store.unreadable:
+            return                          # the jobs are still there, only not known now
+        known = self.state.data.setdefault("schedules", {})
+        first = not self.state.data.get("schedules_noted")
+        new = dict(known) if self.store.errors else {}      # an entry with a mistake may come back
+        for slug, job in self.store.jobs.items():
+            old = known.get(slug)
+            sig = f"{job.schedule_signature}|{self.clock.tz}"
+            # the first time, jobs from an older version have had their times for longer
+            new[slug] = old if old and old["sig"] == sig else {"sig": sig, "since": "" if first else iso(now)}
+        if first or new != known:
+            self.state.data.update(schedules=new, schedules_noted=True)
+            self.state.save()
+
+    def _same_sun_event(self, job: Job, k: str, occ: datetime) -> datetime:
+        """The occurrence as it is already on record, if only a corrected location moved it a little."""
+        if job.start_spec.kind == "sun":
+            running, saved = self.runs.get(k), self.state.data["runs"].get(k) or {}
+            for known in (running and iso(running.occurrence), saved.get("occurrence"), self.state.data["done"].get(k)):
+                if known:
+                    at = datetime.fromisoformat(known.replace("Z", "+00:00"))
+                    if abs((at - occ).total_seconds()) < SAME_SUN_EVENT_S:
+                        return at
+        return occ
 
     def _consider(self, job: Job, cam: str, now: datetime) -> None:
         try:
@@ -515,11 +634,14 @@ class Service:
             if job.start_spec.kind == "sun" and self.clock.observer is None:
                 self._warn_once(job.slug + "sun", f"[{job.slug}] needs a location for sun times")
             return
-        key = iso(occ)
         k = rk(job.slug, cam)
+        occ = self._same_sun_event(job, k, occ)
+        key = iso(occ)
         done = self.state.data["done"]
         if done.get(k) == key:
             return
+        if job.start_spec.kind == "sun" and done.get(k, "") > key:
+            return                 # the location changed: the sun is later now, but the newest run is done
         running = self.runs.get(k)
         if running is not None:
             if iso(running.occurrence) != key:
@@ -537,6 +659,11 @@ class Service:
             log.warning("[%s] the %s run ended while stopped; saving what was captured", k, key)
             self._start_run(job, cam, occ, finalize_only=True)
             return
+        since = self.state.data.get("schedules", {}).get(job.slug, {}).get("since")
+        if now >= window_end and job.repeat == "daily" and since and key < since:
+            done[k] = key          # over before the job got its present times, or was enabled again
+            self.state.save()
+            return
         if now >= window_end:
             log.warning("[%s] missed the %s run entirely (app was not running)", k, key)
             self._record_history(job, cam, key, "missed")
@@ -551,7 +678,7 @@ class Service:
         if job.repeat != "none" or job.slug not in self.store.jobs or self.runs_of(job.slug):
             return
         done = self.state.data["done"]
-        if all(done.get(rk(job.slug, c)) == key for c in job.cameras):
+        if all(done.get(rk(job.slug, c)) == key for c in job.usable_cameras):
             self.store.remove(job.slug)
             self._spawn(self.publish_jobs())
 
@@ -671,7 +798,9 @@ class Service:
         """`cameras` (list or "front,back") or `camera` (one id); "all" = every camera that exists now."""
         ids = [c.id for c in self.opts.cameras]
         raw = f.get("cameras")
-        if raw in (None, "", []):
+        if raw == []:                      # the page's form, with nothing ticked
+            return []
+        if raw in (None, ""):
             raw = f.get("camera")
         if raw in (None, "", []):
             return ids[:1]
@@ -689,13 +818,13 @@ class Service:
         preset = PRESETS.get(str(f.get("preset") or "").lower(), {})
         g = lambda k, d=None: f.get(k) if f.get(k) not in (None, "") else preset.get(k, d)  # noqa: E731
         cams = self.cameras_from_fields(f)
-        name = (g("name") or "").strip()
+        name = str(g("name") or "").strip()
         repeat = g("repeat", JOB_DEFAULTS["repeat"])
         when = datetime.now(UTC)
         if not name:
             label = preset.get("label", "Custom")
             name = f"{label} {'+'.join(cams)} {when.astimezone(self.clock.tz):%Y-%m-%d %H:%M}"
-        slug = edit_slug or slugify(g("slug") or name)
+        slug = edit_slug or slugify(str(g("slug") or name))
         if not slug:
             raise JobError("Could not make a slug from the name")
         if edit_slug is None and slug in self.store.jobs:
@@ -721,6 +850,10 @@ class Service:
         if job.repeat == "none" and job.start_spec.kind != "datetime":
             job.start = self.clock.resolve_once(job.start_spec, when).strftime("%Y-%m-%d %H:%M:%SZ")
             validate(job, [c.id for c in self.opts.cameras], self.opts.playback_fps)
+        if job.repeat == "none":
+            over = self.clock.once_datetime(job) + timedelta(seconds=job.duration_s or SERIES_GRACE_S)
+            if over <= when:
+                raise JobError("That time is already over; choose a later start")
         return job
 
     async def handle_cmd(self, cmd: str, payload: str) -> None:
@@ -731,6 +864,8 @@ class Service:
             data = {"slug": payload.strip()}
         result: dict = {"command": cmd, "ok": True}
         try:
+            if not isinstance(data, dict):
+                raise JobError("Send a JSON object, for example {\"slug\": \"hill-sunset\"}")
             if cmd == "schedule":
                 job = self.job_from_fields(data)
                 self.store.upsert(job)
@@ -746,9 +881,10 @@ class Service:
                 self.store.load()
             else:
                 raise JobError(f"Unknown command {cmd!r}")
-        except (JobError, ParseError, KeyError) as e:
-            result.update(ok=False, error=str(e))
-            log.error("Command %s failed: %s", cmd, e)
+        except Exception as e:  # noqa: BLE001  (whatever was sent, it gets an answer)
+            expected = isinstance(e, (JobError, ParseError, KeyError))
+            result.update(ok=False, error=str(e) if expected else f"{type(e).__name__}: {e}")
+            log.error("Command %s failed: %s", cmd, result["error"])
         await self.bridge.publish(f"{naming.TOPIC_ROOT}/cmd/result", result)
         await self.publish_jobs()
         await self.publish_states()
@@ -869,10 +1005,36 @@ class Service:
                     est["frames_more"] = more
         except (JobError, ParseError) as e:
             est.update(will_be_named=None, will_use_slug=None, name_error=str(e))
+        est["warnings"] = self._space_warnings(est)
         est.update(valid=True, starts=when, rate=describe_rate(interval, self.opts.playback_fps),
                    duration=format_duration(dur), free_space_gb=round(free_gb(self.paths.root), 2),
                    last_submit=self.last_submit)
         return est
+
+    def _space_warnings(self, est: dict) -> list[str]:
+        """What the form should say about disk space."""
+        free, o = free_gb(self.paths.root), self.opts
+        if free < o.min_free_gb_start:
+            return [f"Only {free:.1f} GB is free. Jobs don't start below {o.min_free_gb_start:g} GB "
+                    f"(min_free_gb_start in the app's configuration)."]
+        needed = (est.get("video_typical_bytes") or 0) + (est.get("frames_total_bytes") or 0)
+        if free - needed / 1e9 < o.min_free_gb_running:
+            return [f"This job may stop early: it needs about {fmt_bytes(needed)}, {free:.1f} GB is free, and jobs stop "
+                    f"below {o.min_free_gb_running:g} GB."]
+        return []
+
+    def job_status(self, job: Job, next_start: datetime | None) -> str:
+        if self.runs_of(job.slug):
+            return "running"
+        if not job.usable_cameras:
+            return "needs_attention"
+        return "disabled" if not job.enabled else "scheduled" if next_start else "idle"
+
+    def next_start(self, job: Job, now: datetime) -> datetime | None:
+        try:
+            return self.clock.next_occurrence(job, now) if job.usable_cameras else None
+        except JobError:
+            return None
 
     async def after_change(self) -> None:
         await self.publish_jobs()
@@ -976,6 +1138,8 @@ class Service:
         await self.publish_states()
 
     async def publish_form(self) -> None:
+        if not self.bridge or not self.bridge.connected.is_set():
+            return
         b, f, r = self.bridge, self.form.data, naming.TOPIC_ROOT
         for k in ("camera", "repeat", "output") + TEXT_FIELDS:
             await b.publish(f"{r}/form/{k}", str(f[k]), retain=True)
@@ -1016,13 +1180,9 @@ class Service:
         now = datetime.now(UTC)
         for o, job in current.items():
             runs = self.runs_of(job.slug)
-            nxt = None
-            try:
-                nxt = self.clock.next_occurrence(job, now)
-            except JobError:
-                pass
-            state = "running" if runs else ("disabled" if not job.enabled else ("scheduled" if nxt else "idle"))
-            attrs = {**job.to_dict(), "next_start": iso(nxt), "rate_described":
+            nxt = self.next_start(job, now)
+            state = self.job_status(job, nxt)
+            attrs = {**job.to_dict(), "missing_cameras": job.missing_cameras, "next_start": iso(nxt), "rate_described":
                      describe_rate(job.interval_s, self.opts.playback_fps),
                      "frames_planned": job.frames_planned,
                      "video_seconds": round(job.frames_planned / self.opts.playback_fps, 3)
@@ -1052,11 +1212,7 @@ class Service:
         upcoming = []
         for j in self.store.jobs.values():
             if j.enabled and not self.runs_of(j.slug):
-                try:
-                    n = self.clock.next_occurrence(j, now)
-                except JobError:
-                    n = None
-                if n:
+                if n := self.next_start(j, now):
                     upcoming.append((n, j))
         if upcoming:
             n, j = min(upcoming, key=lambda x: x[0])
@@ -1104,15 +1260,17 @@ class Service:
                 await b.publish(b.state_topic(f"{o}_snapshot_time"), f"{s.avg_latency_ms:.0f}", retain=True)
 
     async def _publish_loop(self) -> None:
-        await self.bridge.connected.wait()
         tick = 0
         while True:
             await asyncio.sleep(10)
             tick += 1
-            await self.publish_states()
-            if tick % 6 == 0:                 # once a minute: job states, estimate, stats
-                await self.publish_jobs()
-                await self.publish_form()
-                for cid in self.grabbers:
-                    if self.grabbers[cid].stats.active_jobs:
-                        self._persist_stats(cid)
+            try:
+                await self.publish_states()
+                if tick % 6 == 0:                 # once a minute: job states, estimate, stats
+                    await self.publish_jobs()
+                    await self.publish_form()
+                    for cid in self.grabbers:
+                        if self.grabbers[cid].stats.active_jobs:
+                            self._persist_stats(cid)
+            except Exception as e:  # noqa: BLE001
+                self._log_problem("publish", "Couldn't update the MQTT entities", e)

@@ -5,8 +5,8 @@ Scheduled timelapses from your network cameras.
 ## Getting started
 
 1. **Configuration** tab: add each camera's `host`, `username` and `password` (a view-only account is best; leave both empty if it has no login). Choose
-   the `id` carefully: it's part of every file name and can't change later. MQTT, your location and your time
-   zone come from Home Assistant.
+   the `id` carefully: it's part of every file name and can't change later. Not an Amcrest camera? Then it
+   probably needs another `snapshot_path`: https://github.com/DemiVis/ha-timelapse#compatibility
 2. **Info** tab: turn on *Start on boot*, *Watchdog* and *Show in sidebar*, then press **Start**.
 3. Open **Timelapse** in the sidebar and press **+ New job**.
 
@@ -47,7 +47,7 @@ actions:
 The condition skips jobs that have *When finished* turned off. For failed runs, use the event `timelapse_failed`;
 its `message` says what went wrong.
 
-**Start a timelapse from an automation.** This example records a storm when the weather turns; use your own
+**Start a timelapse from an automation.** This needs an MQTT broker, such as the Mosquitto broker app. This example records a storm when the weather turns; use your own
 weather entity and camera `id`.
 
 ```yaml

@@ -104,15 +104,13 @@ class WebUI:
         jobs = []
         for j in svc.store.jobs.values():
             runs = svc.runs_of(j.slug)
-            try:
-                nxt = svc.clock.next_occurrence(j, now)
-            except JobError:
-                nxt = None
+            nxt = svc.next_start(j, now)
             renders = svc.state.data.get("renders", {})
             jobs.append({
                 **j.to_dict(), "days": j.days, "keep_runs": j.keep_runs, "keep_days": j.keep_days,
                 "keep_gb": j.keep_gb, "series_rolling_ok": j.series_rolling_ok,
-                "status": "running" if runs else ("disabled" if not j.enabled else ("scheduled" if nxt else "idle")),
+                "status": svc.job_status(j, nxt), "missing_cameras": j.missing_cameras,
+                "sun": j.start_spec.event if j.start_spec.kind == "sun" else None,
                 "next_start": iso(nxt), "rate_described": describe_rate(j.interval_s, fps),
                 "duration_hms": format_duration(j.duration_s), "frames_planned": j.frames_planned,
                 "video_seconds": round(j.frames_planned / fps, 3) if j.output == "video" else 0,
@@ -149,7 +147,8 @@ class WebUI:
         return web.json_response({
             "app": naming.DISPLAY_NAME, "time_zone": str(tz), "now": iso(now),
             "free_gb": round(free_gb(svc.paths.root), 2), "jobs": jobs, "cameras": cams,
-            "file_errors": svc.store.errors,
+            "file_errors": svc.store.errors, "problems": [e for e in (svc.store.notice, svc.retention.error) if e],
+            "has_location": svc.clock.observer is not None,
             "running": [{**r.summary(), "key": r.key, "speed": describe_rate(r.job.interval_s, fps), "has_frame": r.latest_frame is not None,
                          "has_video": r.video_so_far is not None} for r in svc.runs.values()],
             "frame_sets": svc.frame_sets(),
@@ -273,7 +272,10 @@ class WebUI:
 
     async def keep_run(self, request: web.Request) -> web.Response:
         body = await self._body(request)
-        self.svc.set_keep(request.match_info["run_id"], bool(body.get("keep", True)))
+        try:
+            self.svc.set_keep(request.match_info["run_id"], bool(body.get("keep", True)))
+        except JobError as e:
+            return self._err(e)
         await self.svc.after_change()
         return web.json_response({"ok": True})
 
@@ -301,7 +303,10 @@ class WebUI:
     async def cleanup_settings(self, request: web.Request) -> web.Response:
         body = await self._body(request)
         if "auto_delete" in body:
-            self.svc.set_auto_delete(bool(body["auto_delete"]))
+            try:
+                self.svc.set_auto_delete(bool(body["auto_delete"]))
+            except JobError as e:
+                return self._err(e)
         return web.json_response({"ok": True, **self.svc.cleanup_view()})
 
     # ------------------------------------------------------------------ API

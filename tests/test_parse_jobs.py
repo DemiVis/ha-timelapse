@@ -118,11 +118,11 @@ def test_store_starts_empty_pins_and_keeps_invalid(tmp_path):
     raw = yaml.safe_load(p.read_text())
     raw["jobs"].append({"slug": "quick", "name": "Quick", "camera": "back", "start": "now",
                         "duration": "00:01:00", "rate": "2s"})
-    raw["jobs"].append({"slug": "broken", "camera": "nowhere"})
+    raw["jobs"].append({"slug": "broken", "camera": "back", "start": "whenever"})
     p.write_text(yaml.safe_dump(raw))
     st.load()
     assert "quick" in st.jobs and st.jobs["quick"].start.endswith("Z")   # "now" pinned to a date
-    assert any("broken" in e or "nowhere" in e for e in st.errors)
+    assert any("whenever" in e for e in st.errors)
     st.remove("quick")
     raw2 = yaml.safe_load(p.read_text())
     assert any(d.get("slug") == "broken" for d in raw2["jobs"])         # invalid entry kept verbatim
@@ -342,7 +342,7 @@ def test_camera_options():
     assert cam(port=80).snapshot_url.startswith("http://10.0.0.5:80/") and cam().username == ""
     assert cam(https=True, port=80).base_url == "https://10.0.0.5:443"
     assert cam(https=True, port=8443).base_url == "https://10.0.0.5:8443"
-    for bad in ({"host": ""}, {"username": "u"}, {"password": "p"}):
+    for bad in ({"host": ""}, {"password": "p"}):
         with pytest.raises(OptionsError):
             cam(**bad)
 

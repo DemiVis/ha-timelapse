@@ -32,8 +32,8 @@ def main() -> int:
         level=getattr(logging, opts.log_level.upper(), logging.INFO),
         format=f"%(asctime)s %(levelname)-7s [{naming.ID}] %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S")
-    if logging.getLogger().level > logging.DEBUG:
-        logging.getLogger("httpx").setLevel(logging.WARNING)   # one INFO line per snapshot otherwise
+    for noisy in ("httpx", "httpcore"):     # they log every address, and some cameras have their login in it
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
 
     if cmd == "selftest":
@@ -51,6 +51,9 @@ def main() -> int:
     if cmd == "purge":
         async def purge() -> int:
             await svc.start()
+            if svc.bridge is None:
+                logging.error("No MQTT broker, so there are no entities to remove")
+                return 1
             task = asyncio.create_task(svc.bridge.run_forever())
             svc.bridge.on_rediscover = None
             await asyncio.wait_for(svc.bridge.connected.wait(), 30)

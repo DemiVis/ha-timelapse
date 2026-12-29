@@ -24,7 +24,7 @@ jobs:
       - name: "Install requirements"
         run: "pip install -r addon/requirements.txt pytest"
       - name: "Unit tests"
-        run: "python -m pytest tests/test_parse_jobs.py"
+        run: "python -m pytest tests"
       - name: "Generated YAML is up to date"
         run: "python tools/render_ha.py && git diff --exit-code"
 

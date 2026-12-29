@@ -2,18 +2,19 @@
 # NOTE: `name` and `slug` are rewritten by tools/rename.py; don't rename by hand.
 name: Timelapse
 slug: timelapse
-version: "0.6.0"
+version: "0.7.0"
 description: Scheduled camera timelapses from HTTP snapshots, with low disk writes
 url: https://github.com/DemiVis/ha-timelapse
 arch:
   - aarch64
   - amd64
+homeassistant: "2026.2.0"
 homeassistant_api: true
 ingress: true
 panel_icon: mdi:camera-burst
 panel_title: Timelapse
 services:
-  - mqtt:need
+  - mqtt:want
 map:
   - media:rw
   - app_config:rw          # this app's own config folder (jobs.yaml), host: app_configs/local_<slug>
@@ -26,7 +27,7 @@ options:
       username: ""
       password: ""
       snapshot_path: /cgi-bin/snapshot.cgi?channel=1
-      auth: digest
+      auth: auto
       https: false
   playback_fps: 30
   max_bitrate_mbps: 30
@@ -46,7 +47,7 @@ schema:
       username: str?
       password: password?
       snapshot_path: str?
-      auth: list(digest|basic)?
+      auth: list(auto|digest|basic)?
       https: bool?
   playback_fps: int(1,120)
   max_bitrate_mbps: float(1,100)
@@ -56,4 +57,8 @@ schema:
   min_free_gb_start: float(0,)
   min_free_gb_running: float(0,)
   history_runs: int(50,10000)
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_username: str?
+  mqtt_password: password?
   log_level: list(debug|info|warning|error)

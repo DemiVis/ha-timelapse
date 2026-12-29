@@ -1,7 +1,7 @@
 """One frame grabber per camera, shared by every job using that camera.
 
 Frames come from the camera's HTTP snapshot URL (Amcrest/Dahua:
-/cgi-bin/snapshot.cgi), one request per frame, so this app never decodes a
+/cgi-bin/snapshot.cgi), one picture per frame, so this app never decodes a
 continuous video stream. Jobs ask for a frame for a given scheduled slot; if
 two jobs ask for the same slot, they share one request.
 """
@@ -10,18 +10,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import httpx
 
-from .jpeg import dimensions, looks_like_jpeg
+from .jpeg import complete, dimensions
 from .options import CameraOpt
 
 log = logging.getLogger(__name__)
 UTC = timezone.utc
-REQUEST_TIMEOUT_S = 10.0   # whole request (the camera may take ~1 s to produce a snapshot)
+REQUEST_TIMEOUT_S = 10.0   # without any data (the camera may take ~1 s to produce a snapshot)
+TOTAL_TIMEOUT_S = 20.0     # whole request, so an endless answer (a video stream) can't go on
+MAX_BYTES = 30_000_000     # no snapshot is this big
+MAX_REDIRECTS = 3
 CONNECT_TIMEOUT_S = 2.0    # LAN connect; give up fast so the slot can retry
 
 
@@ -82,15 +86,57 @@ class CameraStats:
         self.last_error = err
 
 
+class AutoAuth(httpx.Auth):
+    """Log in the way the camera asks for: digest if it offers that, else basic."""
+
+    def __init__(self, username: str, password: str):
+        self._digest = httpx.DigestAuth(username, password)
+        self._basic = httpx.BasicAuth(username, password)
+        self._use_basic = False
+
+    def auth_flow(self, request: httpx.Request):
+        if self._use_basic:
+            response = yield from self._run(self._basic, request)
+            if response.status_code != 401 or not self._offers(response, "digest"):
+                return
+            self._use_basic = False                 # it asks for digest now
+            request.headers.pop("Authorization", None)
+        response = yield from self._run(self._digest, request)
+        if response.status_code == 401 and self._offers(response, "basic") and not self._offers(response, "digest"):
+            self._use_basic = True
+            yield from self._run(self._basic, request)
+
+    @staticmethod
+    def _run(auth: httpx.Auth, request: httpx.Request):
+        """Run another login method and return the camera's last answer."""
+        flow = auth.auth_flow(request)
+        response = yield next(flow)
+        while True:
+            try:
+                again = flow.send(response)
+            except StopIteration:
+                return response
+            response = yield again
+
+    @staticmethod
+    def _offers(response: httpx.Response, scheme: str) -> bool:
+        return any(h.lower().startswith(scheme) for h in response.headers.get_list("www-authenticate"))
+
+
+@dataclass
+class Reply:
+    status: int
+    content_type: str
+    body: bytes
+
+
 class CameraGrabber:
     def __init__(self, opt: CameraOpt, initial_avg_bytes: float = 0.0):
         self.opt = opt
         self.stats = CameraStats(avg_bytes=initial_avg_bytes)
-        auth = None if not opt.username else httpx.DigestAuth(opt.username, opt.password) \
-            if opt.auth == "digest" else httpx.BasicAuth(opt.username, opt.password)
         # trust_env=False: camera traffic is LAN-only; never route it through a proxy from the environment
         # verify=False: cameras make their own https certificates, which can't be checked
-        self._client = httpx.AsyncClient(auth=auth, timeout=self._timeout(REQUEST_TIMEOUT_S), trust_env=False,
+        self._client = httpx.AsyncClient(auth=self._login(), timeout=self._timeout(REQUEST_TIMEOUT_S), trust_env=False,
                                          verify=False)
         self._slots: dict[int, asyncio.Future] = {}
         self._lock = asyncio.Lock()
@@ -99,30 +145,94 @@ class CameraGrabber:
         self.check_at: datetime | None = None
         self._auth_rejections = 0
 
+    def _login(self) -> httpx.Auth | None:
+        kind = {"digest": httpx.DigestAuth, "basic": httpx.BasicAuth}.get(self.opt.auth, AutoAuth)
+        return kind(self.opt.username, self.opt.password) if self.opt.username else None
+
     def reset_auth(self) -> None:
         self.auth_failed = None
         self._auth_rejections = 0
 
-    async def _get(self, url: str, timeout: float) -> httpx.Response:
+    def _clean(self, text: str) -> str:
+        """Text for the log and the page: no login in it, one line, not too long."""
+        for secret in sorted(self.opt.secrets, key=len, reverse=True):
+            text = text.replace(secret, "***")
+        text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+        return text[:160] + "…" if len(text) > 160 else text
+
+    async def _get(self, url: str, timeout: float) -> Reply:
         if self.auth_failed:
             raise CameraAuthError(self.auth_failed)
+        where = f"{self.opt.host}:{self.opt.port}"
         try:
-            r = await self._client.get(url, timeout=self._timeout(timeout))
-        except httpx.HTTPError as e:
-            raise CameraError(f"{type(e).__name__}: {e}") from None
-        if r.status_code == 401:
-            self._auth_rejections += 1
-            msg = (f"Login rejected by {self.opt.host}:{self.opt.port} (HTTP 401, {self._auth_rejections} of "
-                   f"{AUTH_MAX_REJECTIONS} attempts). Check username/password in the app configuration")
-            if self._auth_rejections >= AUTH_MAX_REJECTIONS:
-                self.auth_failed = (f"Login rejected {AUTH_MAX_REJECTIONS} times by {self.opt.host}:"
-                                    f"{self.opt.port}; stopped to avoid locking the camera account. "
-                                    f"Fix username/password, then restart the app or press 'Retry camera login'")
-                log.error("[%s] %s", self.opt.id, self.auth_failed)
-                raise CameraAuthError(self.auth_failed)
-            raise CameraAuthError(msg)
-        self._auth_rejections = 0
+            async with asyncio.timeout(max(timeout, TOTAL_TIMEOUT_S)):
+                r = await self._fetch(url, timeout)
+        except CameraError:
+            raise
+        except (httpx.ConnectTimeout, httpx.ConnectError) as e:
+            raise CameraError(self._clean(f"Nothing answers at {where}: check host and port, and that the camera "
+                                          f"is on ({type(e).__name__}{f': {e}' if str(e) else ''})")) from None
+        except (TimeoutError, httpx.TimeoutException):
+            raise CameraError(f"{where} was too slow to send a picture") from None
+        except httpx.InvalidURL as e:
+            raise CameraError(self._clean(f"The camera's address can't be used: {e}")) from None
+        except Exception as e:  # noqa: BLE001  (cameras send all kinds of broken answers)
+            raise CameraError(self._clean(f"{type(e).__name__}: {e}")) from None
+        if r.status == 401 and not self.opt.username:
+            self._reject("The camera needs a login: fill in username and password in the app's Configuration tab")
+        if r.status == 401:
+            self._reject(f"Login rejected by {where} (HTTP 401)")
+        if r.status == 403:
+            # not counted as a wrong login: some cameras also say this when they are only busy
+            raise CameraError(f"{where} refused access (HTTP 403): the camera's user may not be allowed to take "
+                              f"snapshots, or the account is locked")
         return r
+
+    def _reject(self, why: str) -> None:
+        most = AUTH_MAX_REJECTIONS
+        # start afresh: with the old answer from the camera, one more try would send the login twice
+        self._client.auth = self._login()
+        self._auth_rejections += 1
+        if self._auth_rejections >= most:
+            self.auth_failed = (f"{why}. Stopped after {most} attempts, to avoid locking the camera account. Correct "
+                                f"the settings (this restarts the app) or press 'Retry camera login'")
+            log.error("[%s] %s", self.opt.id, self.auth_failed)
+            raise CameraAuthError(self.auth_failed)
+        raise CameraAuthError(f"{why}, attempt {self._auth_rejections} of {most}")
+
+    async def _fetch(self, url: str, timeout: float) -> Reply:
+        """One GET, following redirects on the camera itself (http to https, or to another path)."""
+        request = self._client.build_request("GET", url, timeout=self._timeout(timeout))
+        for _ in range(MAX_REDIRECTS + 1):
+            r = await self._client.send(request, stream=True, follow_redirects=False)
+            try:
+                if r.next_request is None:
+                    return Reply(r.status_code, r.headers.get("content-type", "").lower(), await self._read(r))
+                request = r.next_request
+                if request.url.host != httpx.URL(url).host:
+                    raise CameraError(self._clean(f"The camera sent the app on to another address "
+                                                  f"({request.url.host}); check host and snapshot_path"))
+                if httpx.URL(url).scheme == "https" and request.url.scheme != "https":
+                    raise CameraError("The camera sent the app on from https to http; turn off https for it")
+                # the client's own login is used again; don't carry over the old request's
+                request = self._client.build_request("GET", request.url, timeout=self._timeout(timeout))
+            finally:
+                await r.aclose()
+        raise CameraError("The camera keeps redirecting; check snapshot_path")
+
+    @staticmethod
+    async def _read(r: httpx.Response) -> bytes:
+        kind = r.headers.get("content-type", "").lower()
+        if r.status_code == 200 and kind.startswith(("multipart/", "video/", "audio/", "application/x-rtsp")):
+            raise CameraError("snapshot_path is the address of a video stream; it must be one that gives a "
+                              "single picture")
+        body = bytearray()
+        async for chunk in r.aiter_bytes():
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise CameraError(f"The answer is larger than {MAX_BYTES // 1_000_000} MB, so it isn't a snapshot; "
+                                  "check snapshot_path")
+        return bytes(body)
 
     @staticmethod
     def _timeout(total: float) -> httpx.Timeout:
@@ -136,17 +246,35 @@ class CameraGrabber:
         t0 = time.perf_counter()
         r = await self._get(self.opt.snapshot_url, timeout)
         latency = (time.perf_counter() - t0) * 1000
-        if r.status_code != 200:
-            raise CameraError(f"HTTP {r.status_code}")
-        if not looks_like_jpeg(r.content):
-            raise CameraError(f"Response is not a JPEG ({len(r.content)} bytes)")
-        return Frame(r.content, sent, latency)
+        if r.status == 404:
+            raise CameraError("The camera has no such address (HTTP 404); check snapshot_path")
+        if r.status != 200:
+            raise CameraError(f"The camera answered with an error (HTTP {r.status})")
+        data = complete(r.body)
+        if data is None:
+            raise self._not_a_picture(r)
+        self._auth_rejections = 0
+        return Frame(data, sent, latency)
+
+    def _not_a_picture(self, r: Reply) -> CameraError:
+        """Why this answer can't be used. It isn't quoted: a camera may repeat the login in it."""
+        if r.body[:2] == b"\xff\xd8":
+            return CameraError(f"The picture is incomplete ({len(r.body)} bytes)")
+        if not r.body:
+            return CameraError("The camera sent an empty answer")
+        if r.body[:4] in (b"\x89PNG", b"RIFF", b"GIF8"):
+            return CameraError("The picture isn't a JPEG, the only kind that works")
+        if self.opt.login_in_path and re.search(rb"login failed|please login first|invalid user", r.body[:2000], re.I):
+            # Reolink says so with HTTP 200
+            self._reject(f"Login rejected by {self.opt.host}:{self.opt.port}")
+        kind = self._clean(r.content_type.split(";")[0]) or "unknown data"
+        return CameraError(f"The answer isn't a picture ({len(r.body)} bytes of {kind}); check snapshot_path")
 
     async def get_text(self, path: str) -> str:
         r = await self._get(self.opt.base_url + path, REQUEST_TIMEOUT_S)
-        if r.status_code != 200:
-            raise CameraError(f"HTTP {r.status_code}")
-        return r.text
+        if r.status != 200:
+            raise CameraError(f"HTTP {r.status}")
+        return r.body.decode("utf-8", "replace")
 
     async def frame_for_slot(self, slot: datetime, deadline: datetime) -> Frame | None:
         """Fetch (or share) the frame for a scheduled slot.
@@ -184,7 +312,9 @@ class CameraGrabber:
                     return None
                 log.warning("[%s] %s; retrying once in 2 s", self.opt.id, e)
                 await asyncio.sleep(min(2.0, max(0.05, remaining)))
-            except CameraError as e:
+            except Exception as e:  # noqa: BLE001
+                if not isinstance(e, CameraError):
+                    log.exception("[%s] unexpected problem", self.opt.id)
                 self.stats.record_fail(str(e))
                 if self.stats.consecutive_failures == 1 or self.stats.consecutive_failures % 20 == 0:
                     log.warning("[%s] snapshot failed (%d in a row): %s",

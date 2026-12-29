@@ -162,9 +162,11 @@ class Run:
         try:
             if self.grabber.auth_failed:
                 raise RunFailed("auth_failed", self.grabber.auth_failed)
-            if free_gb(self.paths.root) < self.opts.min_free_gb_start:
+            # a run that goes on after a restart has already started: the lower limit counts
+            need = self.opts.min_free_gb_running if self.part > 1 else self.opts.min_free_gb_start
+            if free_gb(self.paths.root) < need:
                 raise RunFailed("disk_low", f"Only {free_gb(self.paths.root):.2f} GB free; "
-                                            f"jobs need {self.opts.min_free_gb_start:g} GB to start")
+                                            f"jobs need {need:g} GB to {'go on' if self.part > 1 else 'start'}")
             if self.part == 1:
                 await self.emit(naming.EVENT_STARTED, self._event_base())
             # The encoder starts on the first real frame (see _feed), so a camera that never
