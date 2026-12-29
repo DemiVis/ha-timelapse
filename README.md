@@ -40,7 +40,7 @@ job runs you can preview the newest frame and the video so far.
 
 <img src="images/runs.png" width="640" alt="The Runs tab with one run opened">
 
-Every recording, newest first, one row per camera. Play or download the video, step through its saved
+Every recording, newest first, one row per camera. Pick a job to see only its runs. Play or download the video, step through its saved
 frames, mark it *Keep* so it's never cleaned up, or delete its files.
 
 ### Cameras: is everything reachable?
@@ -64,7 +64,7 @@ can step through or turn into a video.
 |---|---|---|
 | **Home Assistant** | Home Assistant OS 2026.12 | Any installation with apps (needs the Supervisor) |
 | **Hardware** | Raspberry Pi 5 | Any 64-bit ARM or x86 system (`aarch64`, `amd64`) |
-| **Cameras** | Amcrest IP5M-T1179EW-AI-V3 | Any camera with a snapshot URL and digest or basic login |
+| **Cameras** | Amcrest IP5M-T1179EW-AI-V3 | Most cameras with a snapshot URL: digest, basic or no login, http or https |
 
 **Hardware:** making videos (with ffmpeg) is heavy work for a small computer. Less powerful ones, including
 older Raspberry Pi models, are untested and may not keep up. If yours struggles, record one camera at a
@@ -98,8 +98,9 @@ For each camera:
 | `id` | A short permanent name, such as `front` (a-z, 0-9 and -). It becomes part of every file name. |
 | `name` | The name you want to see. |
 | `host` | The camera's IP address. |
-| `username`, `password` | The camera's login. A view-only account is best. |
-| `port` | The port of the camera's web page, usually 80. |
+| `username`, `password` | The camera's login. A view-only account is best. Leave both empty if it has none. |
+| `https` | Turn on if the camera's own web page starts with `https`. Its certificate isn't checked. |
+| `port` | The port of the camera's web page, usually 80 (or 443 with `https`). |
 | `snapshot_path` | The camera's snapshot address. The default suits Amcrest and Dahua. |
 | `auth` | `digest` (default) or `basic`. |
 
@@ -114,6 +115,7 @@ For all videos:
 | `encoder_threads` | 2 | Processor threads per running video. |
 | `min_free_gb_start` | 10 | A job doesn't start with less free space than this (GB). |
 | `min_free_gb_running` | 5 | A running job stops, and keeps its video so far, below this (GB). |
+| `history_runs` | 1000 | How many finished runs the Runs tab remembers. |
 | `log_level` | `info` | Use `debug` when looking for a problem. |
 
 MQTT, your location and your time zone come from Home Assistant.

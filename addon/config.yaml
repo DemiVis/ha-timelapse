@@ -2,7 +2,7 @@
 # NOTE: `name` and `slug` are rewritten by tools/rename.py; don't rename by hand.
 name: Timelapse
 slug: timelapse
-version: "0.5.3"
+version: "0.6.0"
 description: Scheduled camera timelapses from HTTP snapshots, with low disk writes
 url: https://github.com/DemiVis/ha-timelapse
 arch:
@@ -27,6 +27,7 @@ options:
       password: ""
       snapshot_path: /cgi-bin/snapshot.cgi?channel=1
       auth: digest
+      https: false
   playback_fps: 30
   max_bitrate_mbps: 30
   crf: 20
@@ -34,6 +35,7 @@ options:
   encoder_threads: 2
   min_free_gb_start: 10
   min_free_gb_running: 5
+  history_runs: 1000
   log_level: info
 schema:
   cameras:
@@ -45,6 +47,7 @@ schema:
       password: password?
       snapshot_path: str?
       auth: list(digest|basic)?
+      https: bool?
   playback_fps: int(1,120)
   max_bitrate_mbps: float(1,100)
   crf: int(0,51)
@@ -52,4 +55,5 @@ schema:
   encoder_threads: int(1,4)
   min_free_gb_start: float(0,)
   min_free_gb_running: float(0,)
+  history_runs: int(50,10000)
   log_level: list(debug|info|warning|error)

@@ -55,6 +55,7 @@ class WebUI:
         app.add_routes([
             web.get("/", self.index),
             web.get("/api/state", self.state),
+            web.get("/api/runs", self.runs),
             web.post("/api/estimate", self.estimate),
             web.post("/api/jobs", self.create),
             web.put("/api/jobs/{slug}", self.update),
@@ -99,7 +100,7 @@ class WebUI:
         now = datetime.now(UTC)
         tz = svc.clock.tz
         fps = svc.opts.playback_fps
-        hist = svc.state.data.get("history", [])
+        hist = svc.history.data["runs"]
         jobs = []
         for j in svc.store.jobs.values():
             runs = svc.runs_of(j.slug)
@@ -148,8 +149,8 @@ class WebUI:
         return web.json_response({
             "app": naming.DISPLAY_NAME, "time_zone": str(tz), "now": iso(now),
             "free_gb": round(free_gb(svc.paths.root), 2), "jobs": jobs, "cameras": cams,
-            "file_errors": svc.store.errors, "history": self._history(hist),
-            "running": [{**r.summary(), "key": r.key, "has_frame": r.latest_frame is not None,
+            "file_errors": svc.store.errors,
+            "running": [{**r.summary(), "key": r.key, "speed": describe_rate(r.job.interval_s, fps), "has_frame": r.latest_frame is not None,
                          "has_video": r.video_so_far is not None} for r in svc.runs.values()],
             "frame_sets": svc.frame_sets(),
             "cleanup": svc.cleanup_view(),
@@ -159,34 +160,58 @@ class WebUI:
                          "min_free_gb_start": svc.opts.min_free_gb_start},
         })
 
-    def _history(self, hist: list[dict]) -> list[dict]:
-        """Recent runs (newest first, last 50) with what is still on disk for each."""
+    async def runs(self, request: web.Request) -> web.Response:
+        """Finished runs, newest first: ?job=<slug> for one job, ?limit=N for the first N."""
+        try:
+            limit = max(1, int(request.query.get("limit", 25)))
+        except ValueError:
+            return self._err(ValueError("limit must be a number"))
+        rows = self._all_runs()
+        jobs: dict[str, dict] = {}
+        for h in rows:                                   # newest first, so the newest name wins
+            jobs.setdefault(h["slug"], {"slug": h["slug"], "name": h["name"], "runs": 0})["runs"] += 1
+        if job := request.query.get("job"):
+            rows = [h for h in rows if h["slug"] == job]
+        return web.json_response({"runs": self._describe(rows[:limit]), "total": len(rows),
+                                  "jobs": sorted(jobs.values(), key=lambda j: j["name"].lower())})
+
+    def _all_runs(self) -> list[dict]:
+        """The run history plus runs that only exist as files (older than the history, or copied in)."""
         svc = self.svc
-        cat = svc.catalog()
-        keep = svc.retention.keep
-        pend = svc.pending_deletions()
-        out = []
-        for h in list(reversed(hist))[:50]:
-            h = dict(h)
+        rows, known = [], svc.running_ids()
+        for h in svc.history.data["runs"]:
             rid = h.get("run_id")
             if not rid and h.get("occurrence"):
                 t = datetime.fromisoformat(h["occurrence"].replace("Z", "+00:00")).strftime("%Y%m%dT%H%M%SZ")
-                rid = h["run_id"] = f"{h['slug']}__{h['camera']}__{t}"
-            r = cat.get(rid) if rid else None
-            job = svc.store.jobs.get(h["slug"])
-            h["video"] = r.video if r else None
-            h["on_disk"] = r is not None
-            h["thumb"] = r.thumb if r else None
-            # it made files, and they are gone (deleted here, or outside the app)
-            h["files_deleted"] = r is None and bool(h.get("deleted_at") or h.get("video_bytes")
-                                                    or (h.get("output") == "frames" and h.get("frames")))
-            h["frames_on_disk"] = len(r.frames) if r else 0
-            h["bytes_on_disk"] = r.bytes if r else 0
-            h["kept"] = rid in keep
-            h["protected"] = bool(job and job.protected)
-            h["pending_delete"] = rid in pend
-            out.append(h)
-        return out
+                rid = f"{h['slug']}__{h['camera']}__{t}"
+            rows.append({**h, "run_id": rid})
+            known.add(rid)
+        for rid, r in svc.catalog().items():
+            if rid not in known:
+                job = svc.store.jobs.get(r.slug)
+                rows.append({"slug": r.slug, "name": job.name if job else r.slug, "camera": r.camera, "run_id": rid,
+                             "occurrence": iso(r.occurrence), "status": "done", "files_only": True,
+                             "video_bytes": r.video_bytes})
+        rows.sort(key=lambda h: h.get("occurrence") or h.get("at") or "", reverse=True)
+        return rows
+
+    def _describe(self, rows: list[dict]) -> list[dict]:
+        """Runs with what is still on disk for each."""
+        cat, pending = self.svc.catalog(), self.svc.pending_deletions()
+        return [self._describe_one(h, cat.get(h["run_id"]), h["run_id"] in pending) for h in rows]
+
+    def _describe_one(self, h: dict, r, pending: bool) -> dict:
+        svc, job = self.svc, self.svc.store.jobs.get(h["slug"])
+        one_frame = not h.get("duration_s")
+        return {**h, "video": r.video if r else None, "on_disk": r is not None, "thumb": r.thumb if r else None,
+                # it made files, and they are gone (deleted here, or outside the app)
+                "files_deleted": r is None and bool(h.get("deleted_at") or h.get("video_bytes")
+                                                    or (h.get("output") == "frames" and h.get("frames"))),
+                "speed": None if one_frame or not h.get("interval_s")
+                else describe_rate(h["interval_s"], h.get("fps") or svc.opts.playback_fps),
+                "frames_on_disk": len(r.frames) if r else 0, "bytes_on_disk": r.bytes if r else 0,
+                "kept": h["run_id"] in svc.retention.keep, "protected": bool(job and job.protected),
+                "pending_delete": pending}
 
     # ---------------------------------------------------------------- files
     KINDS = {"videos": "video/mp4", "series": "video/mp4", "posters": "image/jpeg", "frames": "image/jpeg"}

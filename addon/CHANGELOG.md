@@ -1,3 +1,13 @@
+## 0.6.0
+- The Runs tab remembers the last 1,000 runs instead of 100 (option `history_runs`) and shows them all, 25 at a
+  time. Recordings that are on disk but no longer in the history are listed too.
+- Show only one job's runs, with the list at the top of the Runs tab or the *Runs* button on a job.
+- A run's details show its speed, for example x300 (1 frame every 10 s).
+- Cameras without a login and cameras that use https (new option `https`) can be added.
+- When a setting is missing, for example right after installing, the page now says what to fill in. Before, the
+  app just stopped.
+- Removed: importing `import-state.json`.
+
 ## 0.5.3
 - Videos now play everywhere. A finished video states its full length, so browsers can start right away;
   before, TV browsers played only the first seconds, and other browsers waited until all of it had

@@ -3,8 +3,9 @@ configuration:
     name: Cameras
     description: >-
       One entry per camera. id: permanent, part of every file name (a-z, 0-9, -). name: display name.
-      host: camera IP. username/password: a view-only camera account. Optional (leave out for Amcrest):
-      port = the camera's web/HTTP port, default 80;
+      host: camera IP. username/password: a view-only camera account; leave both empty if the camera has no login.
+      Optional (leave out for Amcrest): port = the camera's web port, default 80, or 443 with https;
+      https = turn on if the camera's web page starts with https;
       snapshot_path, default /cgi-bin/snapshot.cgi?channel=1; auth = digest (default) or basic.
   playback_fps:
     name: Playback frame rate
@@ -28,5 +29,8 @@ configuration:
   min_free_gb_running:
     name: Minimum free space while running (GB)
     description: A running job stops cleanly, keeping its partial video, below this.
+  history_runs:
+    name: Runs to remember
+    description: How many finished runs the Runs tab lists. Older ones leave the list; their files stay.
   log_level:
     name: Log level

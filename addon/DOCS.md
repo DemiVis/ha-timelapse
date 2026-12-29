@@ -4,7 +4,7 @@ Scheduled timelapses from your network cameras.
 
 ## Getting started
 
-1. **Configuration** tab: add each camera's `host`, `username` and `password` (a view-only account is best). Choose
+1. **Configuration** tab: add each camera's `host`, `username` and `password` (a view-only account is best; leave both empty if it has no login). Choose
    the `id` carefully: it's part of every file name and can't change later. MQTT, your location and your time
    zone come from Home Assistant.
 2. **Info** tab: turn on *Start on boot*, *Watchdog* and *Show in sidebar*, then press **Start**.

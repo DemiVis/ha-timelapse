@@ -242,33 +242,13 @@ def _run(slug, cam, day, status="done"):
     return {"slug": slug, "name": slug, "camera": cam, "occurrence": t, "at": t, "status": status}
 
 
-def test_import_state_from_another_install():
-    from app.service import HISTORY_KEPT, merge_state
-    cur = {"done": {"a__front": "new"}, "runs": {}, "history": [_run("a", "front", 20, "failed"), _run("a", "front", 21)]}
-    old = {"done": {"a__front": "old", "b__back": "old"}, "runs": {}, "renders": {"b__back": {"frames": 3}},
-           "history": [_run("a", "front", 19), _run("a", "front", 20), {"junk": 1}], "cleanup_last": {"at": "x"}}
-    assert merge_state(cur, old) == 1
-    assert [h["occurrence"][8:10] for h in cur["history"]] == ["19", "20", "21"]      # oldest first, no duplicates
-    assert cur["history"][1]["status"] == "failed"                                      # what we knew wins
-    assert cur["done"] == {"a__front": "new", "b__back": "old"} and cur["renders"]["b__back"]["frames"] == 3
-    assert merge_state(cur, old) == 0                                                   # harmless to repeat
-    big = {"history": [{**_run("c", "front", 1), "occurrence": f"2025-01-01T00:{i // 60:02d}:{i % 60:02d}Z",
-                        "at": f"2025-01-01T00:{i // 60:02d}:{i % 60:02d}Z"} for i in range(150)]}
-    assert merge_state(cur, big) == HISTORY_KEPT - 3 and len(cur["history"]) == HISTORY_KEPT
-    before = dict(cur)
-    for bad in ([], {}, {"history": [], "done": []}):
-        with pytest.raises(ValueError):
-            merge_state(cur, bad)
-    assert cur == before
-
-
 def test_deleted_runs_are_remembered(tmp_path):
     from app.service import Service
     from app.storage import JsonFile
     svc = Service.__new__(Service)
-    svc.state = JsonFile(tmp_path / "state.json", {"history": [{"run_id": "a"}, {"run_id": "b"}]})
+    svc.history = JsonFile(tmp_path / "history.json", {"runs": [{"run_id": "a"}, {"run_id": "b"}]})
     svc._mark_deleted(["b"])
-    saved = JsonFile(tmp_path / "state.json", {}).data["history"]
+    saved = JsonFile(tmp_path / "history.json", {}).data["runs"]
     assert "deleted_at" not in saved[0] and saved[1]["deleted_at"].endswith("Z")
 
 
@@ -303,3 +283,70 @@ def test_run_picture(tmp_path):
     cat = build_catalog(p, {}, [])
     assert cat["a__front__20261228T000000Z"].thumb == "posters/a__front__20261228T000000Z.jpg"
     assert cat["b__front__20261228T000000Z"].brief()["thumb"] == "frames/b__front__20261228T000000Z.jpg"
+
+
+def _service(tmp_path, **opts):
+    from app.options import parse_options
+    from app.service import Service
+    from app.storage import JsonFile
+    (tmp_path / "data").mkdir(exist_ok=True)
+    o = parse_options({"cameras": [{"id": "front", "host": "x", "username": "u", "password": "p"}], **opts})
+    o.data_dir, o.config_dir, o.media_root = tmp_path / "data", tmp_path / "config", tmp_path / "media"
+    return o, Service, JsonFile
+
+
+def test_history_moves_to_its_own_file(tmp_path):
+    o, Service, JsonFile = _service(tmp_path)
+    JsonFile(o.data_dir / "state.json", {"done": {"a__front": "x"}, "runs": {}, "history": [_run("a", "front", 1)]}).save()
+    svc = Service(o)
+    assert [h["slug"] for h in svc.history.data["runs"]] == ["a"]
+    again = Service(o)                                                       # a second start changes nothing
+    assert len(again.history.data["runs"]) == 1
+    assert "history" not in again.state.data and again.state.data["done"] == {"a__front": "x"}
+
+
+def test_history_length_is_an_option(tmp_path):
+    o, Service, _ = _service(tmp_path, history_runs=50)
+    svc = Service(o)
+    job = job_from_dict({"slug": "a", "name": "A", "cameras": ["front"], "start": "16:00", "repeat": "daily",
+                         "duration": "01:00:00", "rate": "x300", "output": "video"})
+    for i in range(60):
+        svc._record_history(job, "front", f"2026-01-01T00:{i:02d}:00Z", "done")
+    runs = Service(o).history.data["runs"]
+    assert len(runs) == 50 and runs[-1]["occurrence"] == "2026-01-01T00:59:00Z" and runs[0]["fps"] == 30
+
+
+def test_runs_list(tmp_path):
+    from types import SimpleNamespace as NS
+    from app.web import WebUI
+    o, Service, _ = _service(tmp_path)
+    svc = Service(o)
+    svc.paths.ensure()
+    svc.store = NS(jobs={})
+    (svc.paths.videos / "old__front__20250101T000000Z.mp4").write_bytes(b"x")     # only on disk
+    svc.history.data["runs"] = [{**_run("a", "front", 2), "duration_s": 5400, "interval_s": 10, "fps": 30, "video_bytes": 9},
+                                _run("b", "front", 3)]
+    ui = WebUI(svc)
+    rows = ui._describe(ui._all_runs())
+    assert [h["slug"] for h in rows] == ["b", "a", "old"]                    # newest first
+    assert rows[1]["speed"] == "x300 (1 frame every 10 s)" and rows[1]["files_deleted"]
+    assert rows[0]["speed"] is None and not rows[0]["files_deleted"]
+    assert rows[2]["files_only"] and rows[2]["on_disk"] and rows[2]["video"]
+
+
+def test_camera_options():
+    from app.options import OptionsError, parse_options
+
+    def cam(**k):
+        return parse_options({"cameras": [{"id": "front", "host": "10.0.0.5", **k}]}).cameras[0]
+    assert cam(port=80).snapshot_url.startswith("http://10.0.0.5:80/") and cam().username == ""
+    assert cam(https=True, port=80).base_url == "https://10.0.0.5:443"
+    assert cam(https=True, port=8443).base_url == "https://10.0.0.5:8443"
+    for bad in ({"host": ""}, {"username": "u"}, {"password": "p"}):
+        with pytest.raises(OptionsError):
+            cam(**bad)
+
+
+def test_setup_page_escapes_the_problem():
+    from app.setup_page import page
+    assert "&lt;b&gt;" in page("<b>") and "<b>Settings" in page("x")

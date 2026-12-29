@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import re
@@ -41,8 +40,6 @@ JOB_DEFAULTS = {"camera": "", "preset": "", "start": "now", "duration": "01:00:0
                 "repeat": "none", "output": "video", "keep_frames": False, "name": "", "slug": "",
                 "render": "auto"}
 JOB_FLAGS = {"notify_finished": True, "notify_failed": True, "protected": False, "series_rolling_ok": False}
-HISTORY_KEPT = 100                 # run records kept in state.json
-IMPORT_FILE = "import-state.json"  # see Service._import_state
 
 
 def rk(slug: str, camera: str) -> str:
@@ -58,39 +55,18 @@ def slugify(text: str) -> str:
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", text.lower())).strip("-")[:48]
 
 
-def merge_state(cur: dict, old: dict) -> int:
-    """Merge another installation's state into `cur` (in place). Returns the history entries added.
-
-    `cur` wins wherever both have a value. Raises ValueError, before changing anything, if `old`
-    isn't a state file."""
-    if not isinstance(old, dict) or not isinstance(old.get("history"), list):
-        raise ValueError("not a state.json from this app (no history list)")
-    sections = ("done", "runs", "renders", "render_checks")
-    for s in sections:
-        if not isinstance(old.get(s, {}), dict):
-            raise ValueError(f"unexpected contents in {s!r}")
-
-    def ident(h: dict) -> tuple:
-        return h.get("slug"), h.get("camera"), h.get("occurrence") or h.get("at")
-
-    entries = [h for h in old["history"] if isinstance(h, dict) and h.get("name") and h.get("slug")
-               and h.get("camera") and h.get("status") and (h.get("at") or h.get("occurrence"))]
-    have = {ident(h) for h in cur.get("history", [])}
-    new = [h for h in entries if ident(h) not in have]
-    merged = sorted(cur.get("history", []) + new, key=lambda h: h.get("at") or h["occurrence"])
-    cur["history"] = merged[-HISTORY_KEPT:]
-    for s in sections:
-        cur[s] = {**old.get(s, {}), **cur.get(s, {})}
-    if old.get("cleanup_last") and not cur.get("cleanup_last"):
-        cur["cleanup_last"] = old["cleanup_last"]
-    return sum(1 for h in cur["history"] if ident(h) not in have)
-
-
 class Service:
     def __init__(self, opts: Options):
         self.opts = opts
         self.paths = Paths(opts.media_root / naming.MEDIA_SUBDIR)
-        self.state = JsonFile(opts.data_dir / "state.json", {"done": {}, "runs": {}, "history": []})
+        self.state = JsonFile(opts.data_dir / "state.json", {"done": {}, "runs": {}})
+        # In its own file: state.json is rewritten every minute while a job runs, this only when one ends.
+        self.history = JsonFile(opts.data_dir / "history.json", {"runs": []})
+        if "history" in self.state.data:               # until 0.5 it was part of state.json
+            self.history.data["runs"] = self.state.data["history"] + self.history.data["runs"]
+            self.history.save()
+            del self.state.data["history"]
+            self.state.save()
         self.stats = JsonFile(opts.data_dir / "stats.json", {"avg_frame_bytes": {}})
         self.stats.data.setdefault("video_bps", {})
         self.form = JsonFile(opts.data_dir / "form.json", dict(FORM_DEFAULTS))
@@ -143,7 +119,6 @@ class Service:
                               self.opts.playback_fps, clock=self.clock)
         log.info("Loaded %d job(s) from %s", len(self.store.jobs), self.store.path)
         self._migrate_state()
-        self._import_state()
         self.bridge = Bridge(*mqtt, version=VERSION, registry=JsonFile(self.opts.data_dir / "discovery.json", {}))
         self.bridge.on_form = self.handle_form
         self.bridge.on_cmd = self.handle_cmd
@@ -166,29 +141,6 @@ class Service:
         if changed:
             self.state.save()
             log.info("Converted scheduler state to per-camera keys")
-
-    def _import_state(self) -> None:
-        """Take over the run history of another installation of this app.
-
-        Installed from a different place (local folder -> repository) Home Assistant treats this as a
-        new app with an empty /data. Put the old app's data/state.json in this app's config folder as
-        import-state.json: it is merged once at startup and renamed. What this app already knows wins.
-        """
-        src = self.opts.config_dir / IMPORT_FILE
-        if not src.is_file():
-            return
-        try:
-            old = json.loads(src.read_text(encoding="utf-8"))
-            added = merge_state(self.state.data, old)
-        except (OSError, ValueError) as e:
-            log.error("Can't import %s: %s (file left in place, nothing changed)", IMPORT_FILE, e)
-            return
-        self.state.save()
-        try:
-            src.replace(src.with_name(IMPORT_FILE + ".done"))
-        except OSError as e:
-            log.warning("Imported %s but could not rename it: %s", IMPORT_FILE, e)
-        log.info("Imported %d run(s) of history from %s", added, IMPORT_FILE)
 
     def runs_of(self, slug: str) -> list[Run]:
         return [r for r in self.runs.values() if r.job.slug == slug]
@@ -383,7 +335,7 @@ class Service:
         now = time.monotonic()
         if self._catalog is None or now - self._catalog[0] > 30:
             self._catalog = (now, build_catalog(self.paths, self.store.jobs,
-                                                self.state.data.get("history", [])))
+                                                self.history.data["runs"]))
         return self._catalog[1]
 
     def running_ids(self) -> set[str]:
@@ -409,10 +361,10 @@ class Service:
     def _mark_deleted(self, run_ids: list[str]) -> None:
         """Remember in the run history that the app deleted these runs' files."""
         ids, now = set(run_ids), iso(datetime.now(UTC))
-        for h in self.state.data.get("history", []):
+        for h in self.history.data["runs"]:
             if h.get("run_id") in ids:
                 h["deleted_at"] = now
-        self.state.save()
+        self.history.save()
 
     async def confirm_deletions(self, run_ids: list[str]) -> dict:
         """Delete runs the user confirmed. Only runs the keep rules currently select are deleted."""
@@ -654,13 +606,12 @@ class Service:
         self.state.save()
 
     def _record_history(self, job: Job, cam: str, key: str, status: str, run: Run | None = None) -> None:
-        h = self.state.data.setdefault("history", [])
         occ = datetime.fromisoformat(key.replace("Z", "+00:00"))
         entry = {"slug": job.slug, "name": job.name, "camera": cam, "occurrence": key,
                  "run_id": f"{rk(job.slug, cam)}__{occ:%Y%m%dT%H%M%SZ}",
                  "status": status, "output": job.output, "keep_frames": job.keep_frames,
                  "duration_s": job.duration_s, "interval_s": job.interval_s,
-                 "frames": run.frames_ok if run else 0,
+                 "fps": self.opts.playback_fps, "frames": run.frames_ok if run else 0,
                  "missed": run.frames_missed if run else 0, "at": iso(datetime.now(UTC))}
         r = (run.result or {}) if run else {}
         video = r.get("video_path") or r.get("partial_video_path")
@@ -673,8 +624,10 @@ class Service:
         if r.get("reason"):
             entry["reason"] = r["reason"]
             entry["message"] = r.get("message")
-        h.append(entry)
-        del h[:-HISTORY_KEPT]
+        runs = self.history.data["runs"]
+        runs.append(entry)
+        del runs[:-self.opts.history_runs]
+        self.history.save()
 
     def _persist_stats(self, cam: str) -> None:
         avg = self.grabbers[cam].stats.avg_bytes
@@ -1079,7 +1032,7 @@ class Service:
                      "rendering": [c for c in job.cameras if rk(job.slug, c) in self.rendering],
                      "last_render": {c: self.state.data.get("renders", {}).get(rk(job.slug, c))
                                      for c in job.cameras},
-                     "last": next((h for h in reversed(self.state.data.get("history", []))
+                     "last": next((h for h in reversed(self.history.data["runs"])
                                    if h["slug"] == job.slug), None)}
             await b.publish(b.state_topic(f"job_{o}"), state, retain=True)
             await b.publish(b.attr_topic(f"job_{o}"), attrs, retain=True)

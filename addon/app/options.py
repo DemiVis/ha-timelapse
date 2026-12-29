@@ -27,19 +27,20 @@ class CameraOpt:
     id: str
     name: str
     host: str
-    username: str
-    password: str
+    username: str = ""           # empty: the camera has no login
+    password: str = ""
     port: int = 80
     snapshot_path: str = "/cgi-bin/snapshot.cgi?channel=1"
     auth: str = "digest"  # digest | basic
+    https: bool = False
 
     @property
     def snapshot_url(self) -> str:
-        return f"http://{self.host}:{self.port}{self.snapshot_path}"
+        return self.base_url + self.snapshot_path
 
     @property
     def base_url(self) -> str:
-        return f"http://{self.host}:{self.port}"
+        return f"{'https' if self.https else 'http'}://{self.host}:{self.port}"
 
 
 @dataclass
@@ -67,6 +68,7 @@ class Options:
     encoder_threads: int = 2
     min_free_gb_start: float = 10.0
     min_free_gb_running: float = 5.0
+    history_runs: int = 1000             # run records kept for the Runs tab
     log_level: str = "info"
     mqtt: MqttOpt | None = None          # standalone only; add-on asks Supervisor
     location: LocationOpt | None = None  # standalone only; add-on asks HA
@@ -110,9 +112,12 @@ def parse_options(raw: dict) -> Options:
         if cid in seen:
             raise OptionsError(f"Duplicate camera id {cid!r}")
         seen.add(cid)
-        for req in ("host", "username", "password"):
-            if not c.get(req):
-                raise OptionsError(f"Camera {cid}: '{req}' is required")
+        if not c.get("host"):
+            raise OptionsError(f"Camera {cid} has no host (IP address) yet")
+        if bool(c.get("username")) != bool(c.get("password")):
+            raise OptionsError(f"Camera {cid}: fill in both username and password, or neither if it has no login")
+        https = bool(c.get("https", False))
+        port = int(c.get("port") or 80)
         auth = str(c.get("auth", "digest")).lower()
         if auth not in ("digest", "basic"):
             raise OptionsError(f"Camera {cid}: auth must be digest or basic")
@@ -120,9 +125,10 @@ def parse_options(raw: dict) -> Options:
             id=cid,
             name=str(c.get("name") or cid),
             host=str(c["host"]),
-            port=int(c.get("port") or 80),
-            username=str(c["username"]),
-            password=str(c["password"]),
+            port=443 if https and port == 80 else port,      # 80 is pre-filled and never right for https
+            https=https,
+            username=str(c.get("username") or ""),
+            password=str(c.get("password") or ""),
             snapshot_path=str(c.get("snapshot_path") or "/cgi-bin/snapshot.cgi?channel=1"),
             auth=auth,
         ))
@@ -131,7 +137,7 @@ def parse_options(raw: dict) -> Options:
     for key, cast in (("playback_fps", int), ("max_bitrate_mbps", float), ("crf", int),
                       ("encoder_preset", str), ("encoder_threads", int),
                       ("min_free_gb_start", float), ("min_free_gb_running", float),
-                      ("log_level", str)):
+                      ("history_runs", int), ("log_level", str)):
         if raw.get(key) is not None:
             setattr(o, key, cast(raw[key]))
     if not 1 <= o.playback_fps <= 120:

@@ -68,6 +68,8 @@
   .chip.failed, .chip.missed { background: var(--bad); border-color: var(--bad); color: #fff; }
   .chip.scheduled { color: var(--accent); border-color: var(--accent); }
   .chip.keep { color: var(--ok); border-color: var(--ok); }
+  .tabhead select { width: auto; max-width: 60%; }
+  .more { text-align: center; margin: 12px 0; }
   .chip.gone { border-style: dashed; }
   .row.gone .t, .row.gone .s, .row.gone .thumb { opacity: .55; }
   .thumb { width: 60px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--input-bg); flex: none; display: block; }
@@ -169,8 +171,10 @@
     <div class="list" id="jobs"></div>
   </section>
   <section id="t-runs" class="hidden">
-    <div class="tabhead"><span class="line">Newest first. Tap a run for its video, frames, Keep and Delete.</span></div>
+    <div class="tabhead"><span class="line" id="runsMeta">Newest first. Tap a run for its details.</span>
+      <select id="runsJob" aria-label="Show runs of"><option value="">All jobs</option></select></div>
     <div class="list" id="runs"></div>
+    <div class="more"><button id="runsMore" class="hidden">Show more</button></div>
   </section>
   <section id="t-cameras" class="hidden">
     <div class="tabhead"><span class="line">Updated from every snapshot the jobs take.</span></div>
@@ -215,7 +219,7 @@
         <span class="quick" id="quick"></span></label>
       <label class="full">Rate <input name="rate" placeholder="x300, 10s, 2m" autocapitalize="off">
         <span class="hint">Speed-up at playback (x300 = 1 frame every 10 s at 30 fps) or a capture interval (10s, 2m, 24h).
-          These cameras manage one snapshot per second at most, so use 2 s (x60) or slower.</span>
+          Many cameras deliver only one snapshot per second, so 2 s (x60) or slower is safest.</span>
         <span class="quick" id="rateQuick"></span></label>
       <div class="cell">
         <label>Repeat
@@ -284,6 +288,8 @@
 const $ = (s, el = document) => el.querySelector(s);
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const RATES = [["x60", "storm"], ["x150", "clouds"], ["x300", "sunrise/sunset"], ["x900", "full daylight"], ["24h", "daily frame"]];
+const PAGE = 25;
+let R = null, runsJob = "", runsLimit = PAGE;    // the Runs tab: what is shown
 let S = null, editing = null, estTimer = null, pvTimer = null, tab = "jobs";
 const expanded = new Set();          // expanded rows survive the 5 s refresh
 let armed = null;                // two-tap buttons: id armed until this time
@@ -477,6 +483,7 @@ function renderJobs() {
         ${j.runs.length ? `<button data-act="cancel" data-slug="${esc(j.slug)}">Stop run</button>` : ""}
         ${j.saves_frames ? `<button data-act="render" data-slug="${esc(j.slug)}" ${j.rendering.length || !j.frames_on_disk ? "disabled" : ""}>Make video now</button>` : ""}
         <button data-act="${j.enabled ? "disable" : "enable"}" data-slug="${esc(j.slug)}">${j.enabled ? "Disable" : "Enable"}</button>
+        <button data-runs-of="${esc(j.slug)}">Runs</button>
         <button data-edit="${esc(j.slug)}">Edit</button>
         <button data-dup="${esc(j.slug)}">Duplicate</button>
         ${armBtn("deljob:" + j.slug, "Delete job", "Really delete the job?", `data-deljob="${esc(j.slug)}"`)}
@@ -486,24 +493,33 @@ function renderJobs() {
 }
 
 function renderRuns() {
-  const running = S.running.map(r => row("live:" + r.key,
+  if (!R) { $("#runs").innerHTML = `<div class="empty">Loading…</div>`; return; }
+  const opts = `<option value="">All jobs</option>` + R.jobs.map(j => `<option value="${esc(j.slug)}">${esc(j.name)} (${j.runs})</option>`).join("")
+    + (runsJob && !R.jobs.some(j => j.slug === runsJob) ? `<option value="${esc(runsJob)}">${esc((S.jobs.find(j => j.slug === runsJob) || {}).name || runsJob)} (0)</option>` : "");
+  const sel = $("#runsJob");
+  if (sel._opts !== opts) { sel.innerHTML = opts; sel._opts = opts; }
+  sel.value = runsJob;
+  $("#runsMeta").textContent = R.total > R.runs.length ? `Newest ${R.runs.length} of ${R.total.toLocaleString()}. Tap a run for its details.` : "Newest first. Tap a run for its details.";
+  $("#runsMore").classList.toggle("hidden", R.total <= R.runs.length);
+  const running = S.running.filter(r => !runsJob || r.slug === runsJob).map(r => row("live:" + r.key,
     `<span class="dot run"></span><div class="main"><div class="t">${esc(r.name)}</div>
       <div class="s">${esc(r.camera)} · running · ${r.frames}/${r.frames_planned} frames · started ${fmt(r.occurrence, false)}</div></div>`,
-    `<div class="kv"><span>Ends</span><span>${fmt(r.ends)}</span><span>Missed</span><span>${r.missed_frames}</span></div>
+    `<div class="kv"><span>Ends</span><span>${fmt(r.ends)}</span><span>Missed</span><span>${r.missed_frames}</span>${r.speed ? `<span>Speed</span><span>${esc(r.speed)}</span>` : ""}</div>
      <div class="btns"><button data-pv="${esc(r.key)}">Preview</button></div>`)).join("");
-  const done = S.history.map(h => {
+  const done = R.runs.map(h => {
     const gone = h.files_deleted;
     const st = h.status === "failed" || h.status === "missed" ? "bad" : gone ? "off" : "ok";
     const chips = (gone ? `<span class="chip gone">files deleted</span> ` : "") + (h.kept ? `<span class="chip keep">keep</span> ` : "") + (h.pending_delete ? `<span class="chip del">to delete</span> ` : "")
                 + (h.status !== "done" ? `<span class="chip ${h.status === "failed" || h.status === "missed" ? "failed" : ""}">${esc(h.status)}</span>` : "");
-    const what = h.video ? `${h.video_seconds ? h.video_seconds + " s video" : "video"}` : h.frames_on_disk ? `${h.frames_on_disk} frames` : h.on_disk ? "files"
+    const what = h.video ? `${h.video_seconds ? h.video_seconds + " s video" : "video"}` : h.frames_on_disk ? `${h.frames_on_disk} frame${h.frames_on_disk === 1 ? "" : "s"}` : h.on_disk ? "files"
       : gone ? (h.video_seconds ? `was a ${h.video_seconds} s video` : "ran OK") : "nothing on disk";
     const summary = `<span class="dot ${st}"></span>${thumb(h.thumb)}<div class="main"><div class="t">${esc(h.name)} ${chips}</div>
       <div class="s">${fmt(h.occurrence || h.at)} · ${esc(h.camera)} · ${what}</div></div>`;
     const canDelete = h.on_disk && !h.protected && !h.kept;
     const details = `<div class="kv">
-        <span>Result</span><span>${esc(h.status)}${h.reason ? ": " + esc(h.reason) : ""}${h.message ? `<div class="line">${esc(h.message)}</div>` : ""}</span>
-        <span>Frames</span><span>${h.frames || 0}${h.missed ? ` (${h.missed} missed)` : ""}${h.frames_on_disk ? ` · ${h.frames_on_disk} saved` : ""}</span>
+        <span>Result</span><span>${h.files_only ? "found on disk; not in the run history" : esc(h.status)}${h.reason ? ": " + esc(h.reason) : ""}${h.message ? `<div class="line">${esc(h.message)}</div>` : ""}</span>
+        ${h.files_only && !h.frames_on_disk ? "" : `<span>Frames</span><span>${h.files_only ? "" : h.frames || 0}${h.missed ? ` (${h.missed} missed)` : ""}${h.frames_on_disk ? `${h.files_only ? "" : " · "}${h.frames_on_disk} saved` : ""}</span>`}
+        ${h.speed ? `<span>Speed</span><span>${esc(h.speed)}</span>` : ""}
         ${h.video_bytes ? `<span>Video</span><span>${h.video_seconds ? h.video_seconds + " s · " : ""}${mb(h.video_bytes)}</span>` : ""}
         <span>On disk</span><span>${h.on_disk ? mb(h.bytes_on_disk) : gone ? (h.deleted_at ? `files deleted ${fmt(h.deleted_at)}` : "files deleted") : "nothing was written"}</span>
         ${h.protected ? `<span>Protected</span><span>the job is protected; its files are never deleted</span>` : ""}
@@ -517,7 +533,7 @@ function renderRuns() {
       </div>`;
     return row("run:" + (h.run_id || h.at), summary, details, gone ? "gone" : "");
   }).join("");
-  $("#runs").innerHTML = (running + done) || `<div class="empty">Nothing has run yet.</div>`;
+  $("#runs").innerHTML = (running + done) || `<div class="empty">${runsJob ? "No runs of this job." : "Nothing has run yet."}</div>`;
 }
 
 function renderCams() {
@@ -590,9 +606,22 @@ function showTab(t) {
   for (const s of document.querySelectorAll("main > section")) s.classList.toggle("hidden", s.id !== "t-" + t);
   try { localStorage.setItem("tl_tab", t); } catch (e) {}
 }
+async function loadRuns() {
+  for (;;) {                                       // ask again if another job was picked meanwhile
+    const url = `api/runs?limit=${runsLimit}&job=${encodeURIComponent(runsJob)}`, r = await api(url);
+    if (url === `api/runs?limit=${runsLimit}&job=${encodeURIComponent(runsJob)}`) return r;
+  }
+}
+async function showRuns(job, limit = PAGE) {
+  runsJob = job; runsLimit = limit;
+  R = await loadRuns(); render();
+}
 async function refresh() {
   applyHaTheme();
-  try { S = await api("api/state"); render(); }
+  try {
+    const [s, runs] = await Promise.all([api("api/state"), tab === "runs" ? loadRuns() : R]);
+    S = s; R = runs; render();
+  }
   catch (e) { $("#meta2").textContent = "Can't reach the app: " + e; }
 }
 const busy = () => $("#dlg").open || $("#pv").open || $("#fv").open || document.hidden;
@@ -714,7 +743,9 @@ document.addEventListener("click", async ev => {
   const dl = ev.target.closest("a[data-dl]");
   if (dl) { ev.preventDefault(); return download(dl); }
   const b = ev.target.closest("button"); if (!b) return;
-  if (b.dataset.tab) return showTab(b.dataset.tab);
+  if (b.dataset.tab) { showTab(b.dataset.tab); return b.dataset.tab === "runs" ? refresh() : undefined; }
+  if (b.id === "runsMore") return showRuns(runsJob, runsLimit + PAGE);
+  if (b.dataset.runsOf) { showTab("runs"); return showRuns(b.dataset.runsOf); }
   if (b.hasAttribute("data-new")) return openEditor(null, "new");
   if (b.hasAttribute("data-allcams")) { for (const cb of $("#camChecks").querySelectorAll("input")) cb.checked = true; return scheduleEstimate(); }
   if (b.dataset.close) { clearInterval(pvTimer); return $("#" + b.dataset.close).close(); }
@@ -754,6 +785,7 @@ document.addEventListener("click", async ev => {
                        toast(r.ok ? (b.dataset.act === "render" ? "Making the video" : "Done") : r.error); return refresh(); }
 });
 document.addEventListener("change", async ev => {
+  if (ev.target.id === "runsJob") return showRuns(ev.target.value);
   if (ev.target.id === "autoDel") {
     const r = await api("api/cleanup/settings", { method: "POST", body: JSON.stringify({ auto_delete: ev.target.checked }) });
     toast(ev.target.checked ? "Confirmed keep rules will now delete by themselves" : "Every clean-up now waits for your OK"); refresh();

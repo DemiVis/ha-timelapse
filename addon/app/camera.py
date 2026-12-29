@@ -86,10 +86,12 @@ class CameraGrabber:
     def __init__(self, opt: CameraOpt, initial_avg_bytes: float = 0.0):
         self.opt = opt
         self.stats = CameraStats(avg_bytes=initial_avg_bytes)
-        auth = httpx.DigestAuth(opt.username, opt.password) if opt.auth == "digest" \
-            else httpx.BasicAuth(opt.username, opt.password)
+        auth = None if not opt.username else httpx.DigestAuth(opt.username, opt.password) \
+            if opt.auth == "digest" else httpx.BasicAuth(opt.username, opt.password)
         # trust_env=False: camera traffic is LAN-only; never route it through a proxy from the environment
-        self._client = httpx.AsyncClient(auth=auth, timeout=self._timeout(REQUEST_TIMEOUT_S), trust_env=False)
+        # verify=False: cameras make their own https certificates, which can't be checked
+        self._client = httpx.AsyncClient(auth=auth, timeout=self._timeout(REQUEST_TIMEOUT_S), trust_env=False,
+                                         verify=False)
         self._slots: dict[int, asyncio.Future] = {}
         self._lock = asyncio.Lock()
         self.auth_failed: str | None = None   # set once the login is definitely wrong

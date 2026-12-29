@@ -112,7 +112,7 @@ async def main() -> None:
             runner = web.AppRunner(server, access_log=None)
             await runner.setup()
             await web.TCPSite(runner, "127.0.0.1", port).start()
-        (tmp / "data" / "state.json").write_text(json.dumps({"done": {}, "runs": {}, "history": history(media, frames)}))
+        (tmp / "data" / "history.json").write_text(json.dumps({"runs": history(media, frames)}))
         camera = {"host": "127.0.0.1", "username": "test", "password": "test"}
         (tmp / "options.json").write_text(json.dumps({
             "cameras": [{"id": "front", "name": "Front camera", "port": 8081, **camera},

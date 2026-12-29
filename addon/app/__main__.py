@@ -21,8 +21,13 @@ def main() -> int:
     try:
         opts = load_options()
     except OptionsError as e:
-        print(f"Configuration error: {e}", file=sys.stderr)
-        return 2
+        if len(sys.argv) > 1 and sys.argv[1] != "run":
+            print(f"Configuration error: {e}", file=sys.stderr)
+            return 2
+        from .setup_page import serve
+        logging.basicConfig(format=f"%(asctime)s %(levelname)-7s [{naming.ID}] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+        asyncio.run(serve(str(e)))
+        return 0
     logging.basicConfig(
         level=getattr(logging, opts.log_level.upper(), logging.INFO),
         format=f"%(asctime)s %(levelname)-7s [{naming.ID}] %(name)s: %(message)s",
